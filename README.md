@@ -61,6 +61,6 @@ For Docker Compose, put both variables in `.env` or export them. Select `CAPTCHA
 
 ## Releases and containers
 
-A `v1.YYYYMMDD.N` tag on `master` triggers tests, GitHub Release archives and checksums, and versioned Docker Hub and GHCR images.
+A `v1.YYYYMMDD.N` tag on `master` triggers tests, GitHub Release archives and checksums, and Docker Hub and GHCR images tagged with the version and `latest`. Each push to `master` publishes an unreleased `edge` image to both registries.
 
-Use `microcharon/tego:latest` or pin a published version tag in Compose. Check the intended commit before pushing a release tag.
+Use `microcharon/tego:latest` for the newest release, pin a published version tag, or use `edge` to follow `master`. Check the intended commit before pushing a release tag.
