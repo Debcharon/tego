@@ -51,6 +51,8 @@ Delivered update IDs prevent most duplicate actions after an update replay, but 
 
 At startup and daily, the bot removes expired verification challenges and message mappings older than 180 days; replies through removed mappings no longer work. Preferences, bans, and verification state are retained. Back up `data/bot.db` before maintenance, and stop the bot before running `VACUUM`. Telegram's `retry_after` is respected when rate limited.
 
+To keep one visitor from stalling the bot, each visitor may send 20 messages or commands per minute; extra ones are dropped, and the visitor is told once per minute. Banned visitors are told about the ban at most once every 10 minutes and are otherwise ignored. These counters are kept in memory and reset on restart.
+
 ## Optional visitor verification
 
 Set both `VERIFY_URL` and `VERIFY_SIGNING_KEY` to enable visitor verification. The [tego-verify](https://github.com/Debcharon/tego-verify) Mini App handles Cloudflare Turnstile or hCaptcha. Use its production HTTPS URL and share a key generated with `openssl rand -hex 32` with the Vercel project. Keep the signing key and CAPTCHA secrets out of Git.

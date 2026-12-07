@@ -51,6 +51,8 @@ Docker Compose：将 `.env.example` 复制为 `.env`，填写 `BOT_TOKEN` 和 `A
 
 程序启动时及之后每天会清理过期验证挑战和超过 180 天的消息映射；映射删除后无法再通过对应消息回复。用户设置、封禁和验证状态会保留。维护数据库前备份 `data/bot.db`，运行 `VACUUM` 前先停止机器人。遇到限流时，程序会遵循 Telegram 返回的 `retry_after`。
 
+为避免单个访客拖慢机器人，每位访客每分钟最多发送 20 条消息或命令，超出部分直接丢弃，每分钟最多提示一次。被封禁的访客每 10 分钟最多收到一次封禁提示，其余消息静默忽略。这些计数保存在内存中，重启后清零。
+
 ## 可选访客验证
 
 同时设置 `VERIFY_URL` 和 `VERIFY_SIGNING_KEY` 即可启用访客验证。[tego-verify](https://github.com/Debcharon/tego-verify) Mini App 提供 Cloudflare Turnstile 或 hCaptcha 验证。`VERIFY_URL` 填正式 HTTPS 地址；用 `openssl rand -hex 32` 生成签名密钥，并在 Vercel 项目设置相同的密钥。不要将签名密钥或验证码私钥提交到 Git。
