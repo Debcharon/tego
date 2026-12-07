@@ -35,6 +35,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: Docker Hub
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -51,17 +54,20 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push AMD64 image to Docker Hub
-        run: |
-          docker buildx build --load --platform linux/amd64 -t microcharon/tego:latest-amd64 .
-          docker push microcharon/tego:latest-amd64
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ARM64 image to Docker Hub
-        run: |
-          docker buildx build --load --platform linux/arm64 -t microcharon/tego:latest-arm64 .
-          docker push microcharon/tego:latest-arm64
-
-      - name: Create and push manifest to Docker Hub
-        run: |
-          docker manifest create microcharon/tego:latest microcharon/tego:latest-amd64 microcharon/tego:latest-arm64 --amend
-          docker manifest push microcharon/tego:latest
+      # master builds are published as edge; latest is moved only by release tags.
+      - name: Publish edge image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            microcharon/tego:edge
+            ghcr.io/debcharon/tego:edge

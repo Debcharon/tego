@@ -58,7 +58,9 @@ jobs:
           build-args: VERSION=${{ github.ref_name }}
           tags: |
             microcharon/tego:${{ github.ref_name }}
+            microcharon/tego:latest
             ghcr.io/debcharon/tego:${{ github.ref_name }}
+            ghcr.io/debcharon/tego:latest
 
   publish-release:
     needs: publish-image
