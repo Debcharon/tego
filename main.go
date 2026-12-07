@@ -15,7 +15,7 @@ import (
 	"github.com/Debcharon/tego/internal/telegram"
 )
 
-var version = "v1.20261207.0"
+var version = "v1.20261207.0-dev"
 
 func main() {
 	if err := run(); err != nil {
