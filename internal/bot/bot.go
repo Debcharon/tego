@@ -48,7 +48,7 @@ func (b *Bot) handle(ctx context.Context, m *telegram.Message, updateID int64) e
 	if err := b.store.InitUser(m.From.ID, m.From.FullName()); err != nil {
 		return err
 	}
-	if m.From.ID != b.adminID && !b.limitVisitor(ctx, m.From.ID, m.Chat.ID) {
+	if m.From.ID != b.adminID && !b.limitVisitor(ctx, m.From.ID, m.Chat.ID, updateID) {
 		return nil
 	}
 	if b.verify != nil && m.From.ID != b.adminID {

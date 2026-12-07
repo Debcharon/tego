@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -45,6 +46,32 @@ func TestFloodLimitDropsExtraMessagesAndWarnsOnce(t *testing.T) {
 	}
 	if api.forwarded != floodLimit+2 {
 		t.Fatal("allowance did not reset after the window")
+	}
+}
+
+func TestFloodLimitDoesNotCountRetriedUpdate(t *testing.T) {
+	b, api := testBot(t)
+	ctx := context.Background()
+	b.now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	for i := int64(1); i < floodLimit; i++ {
+		if err := b.handle(ctx, privateMessage(2, i, "hello"), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The last update within the allowance fails once and is retried by the loop.
+	api.forwardErr = errors.New("temporary failure")
+	if err := b.handle(ctx, privateMessage(2, 100, "last"), 100); err == nil {
+		t.Fatal("expected the forwarding failure to be returned")
+	}
+	api.forwardErr = nil
+	if err := b.handle(ctx, privateMessage(2, 100, "last"), 100); err != nil {
+		t.Fatal(err)
+	}
+	if api.forwarded != floodLimit {
+		t.Fatalf("forwarded %d messages, want %d", api.forwarded, floodLimit)
+	}
+	if got := countText(api, 2, b.text("rate_limited")); got != 0 {
+		t.Fatal("retried update was rate limited")
 	}
 }
 
