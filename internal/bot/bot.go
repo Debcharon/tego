@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"time"
 
 	"github.com/Debcharon/tego/internal/store"
 	"github.com/Debcharon/tego/internal/telegram"
@@ -26,6 +27,8 @@ type Bot struct {
 	lang     map[string]string
 	username string
 	verify   *verification.Config
+	flood    floodGuard
+	now      func() time.Time
 }
 
 func (b *Bot) text(key string) string { return b.lang[key] }
@@ -45,9 +48,13 @@ func (b *Bot) handle(ctx context.Context, m *telegram.Message, updateID int64) e
 	if err := b.store.InitUser(m.From.ID, m.From.FullName()); err != nil {
 		return err
 	}
+	if m.From.ID != b.adminID && !b.limitVisitor(ctx, m.From.ID, m.Chat.ID, updateID) {
+		return nil
+	}
 	if b.verify != nil && m.From.ID != b.adminID {
 		if b.store.Preference(m.From.ID).Blocked {
-			return b.say(ctx, m.Chat.ID, "be_blocked_alert")
+			b.blockedAlert(ctx, m.From.ID, m.Chat.ID)
+			return nil
 		}
 		if m.WebAppData != nil {
 			return b.acceptVerification(ctx, m, updateID)

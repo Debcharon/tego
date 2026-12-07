@@ -26,6 +26,7 @@ type fakeAPI struct {
 	forwarded    int
 	copied       int
 	copyErr      error
+	forwardErr   error
 	failSend     bool
 }
 
@@ -43,6 +44,9 @@ func (f *fakeAPI) ClearVerification(ctx context.Context, id int64, text string) 
 	return f.Send(ctx, id, text, 0)
 }
 func (f *fakeAPI) Forward(_ context.Context, _, _, _ int64) (telegram.Message, error) {
+	if f.forwardErr != nil {
+		return telegram.Message{}, f.forwardErr
+	}
 	f.forwarded++
 	return telegram.Message{MessageID: 77}, nil
 }

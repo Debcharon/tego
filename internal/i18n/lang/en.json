@@ -53,5 +53,6 @@
     "panel_cancel": "Cancel",
     "panel_list_summary": "Page %d/%d · %d users",
     "panel_list_legend": "🚫 Banned · ✓ Verified",
-    "admin_protected": "The administrator cannot be banned, unbanned, or have verification revoked."
+    "admin_protected": "The administrator cannot be banned, unbanned, or have verification revoked.",
+    "rate_limited": "You're sending messages too quickly. Further messages won't be delivered for up to a minute; please wait and send them again."
 }
