@@ -61,6 +61,6 @@ Docker Compose：将 `.env.example` 复制为 `.env`，填写 `BOT_TOKEN` 和 `A
 
 ## 版本发布与容器镜像
 
-在 `master` 上推送 `v1.YYYYMMDD.N` 格式的标签，会触发测试、GitHub Release 程序包与校验和发布，以及 Docker Hub 和 GHCR 的版本镜像发布。
+在 `master` 上推送 `v1.YYYYMMDD.N` 格式的标签，会触发测试、GitHub Release 程序包与校验和发布，并向 Docker Hub 和 GHCR 发布版本号标签与 `latest` 镜像。每次推送到 `master` 会向两处发布未正式发版的 `edge` 镜像。
 
-Compose 可使用 `microcharon/tego:latest`，也可固定到已发布的版本标签。推送发布标签前请确认提交。
+Compose 可使用 `microcharon/tego:latest` 获取最新正式版，也可固定到已发布的版本标签，或用 `edge` 跟随 `master`。推送发布标签前请确认提交。
