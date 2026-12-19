@@ -51,10 +51,6 @@ func (b *Bot) message(ctx context.Context, m *telegram.Message, updateID int64) 
 		}
 		return nil
 	}
-	if b.store.Preference(m.From.ID).Blocked {
-		b.blockedAlert(ctx, m.From.ID, m.Chat.ID)
-		return nil
-	}
 	forwarded, err := b.api.Forward(ctx, admin, m.Chat.ID, m.MessageID)
 	if err != nil {
 		return err

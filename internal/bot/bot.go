@@ -45,17 +45,21 @@ func (b *Bot) handle(ctx context.Context, m *telegram.Message, updateID int64) e
 	} else if done {
 		return nil
 	}
-	if err := b.store.InitUser(m.From.ID, m.From.FullName()); err != nil {
-		return err
-	}
-	if m.From.ID != b.adminID && !b.limitVisitor(ctx, m.From.ID, m.Chat.ID, updateID) {
-		return nil
-	}
-	if b.verify != nil && m.From.ID != b.adminID {
+	visitor := m.From.ID != b.adminID
+	if visitor {
+		if !b.limitVisitor(ctx, m.From.ID, m.Chat.ID, updateID) {
+			return nil
+		}
 		if b.store.Preference(m.From.ID).Blocked {
 			b.blockedAlert(ctx, m.From.ID, m.Chat.ID)
 			return nil
 		}
+	}
+	if err := b.store.InitUser(m.From.ID, m.From.FullName()); err != nil {
+		return err
+	}
+	command, args, isCommand := parseCommand(m.Text, b.username)
+	if visitor && b.verify != nil {
 		if m.WebAppData != nil {
 			return b.acceptVerification(ctx, m, updateID)
 		}
@@ -63,19 +67,11 @@ func (b *Bot) handle(ctx context.Context, m *telegram.Message, updateID int64) e
 		if err != nil {
 			return err
 		}
-		if !verified {
-			if command, args, ok := parseCommand(m.Text, b.username); ok {
-				if command == "start" {
-					return b.promptVerification(ctx, m, true)
-				}
-				if command == "help" || command == "status" {
-					return b.command(ctx, m, command, args, updateID)
-				}
-			}
-			return b.promptVerification(ctx, m, false)
+		if !verified && command != "help" && command != "status" {
+			return b.promptVerification(ctx, m, command == "start")
 		}
 	}
-	if command, args, ok := parseCommand(m.Text, b.username); ok {
+	if isCommand {
 		return b.command(ctx, m, command, args, updateID)
 	}
 	return b.message(ctx, m, updateID)
