@@ -10,8 +10,23 @@ import (
 	"github.com/Debcharon/tego/internal/telegram"
 )
 
-func (b *Bot) Run(ctx context.Context, client *telegram.Telegram) error {
-	backoff := time.Second
+type updateSource interface {
+	GetUpdates(context.Context, int64, int) ([]telegram.Update, error)
+}
+
+func (b *Bot) Run(ctx context.Context, client updateSource) error {
+	return b.run(ctx, client, func(delay time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	})
+}
+
+func (b *Bot) run(ctx context.Context, client updateSource, wait func(time.Duration)) error {
+	pollDelay, updateDelay := time.Second, time.Second
+	var failedID int64
+	var attempts int
 	nextCleanup := time.Time{}
 	for ctx.Err() == nil {
 		if !time.Now().Before(nextCleanup) {
@@ -24,54 +39,65 @@ func (b *Bot) Run(ctx context.Context, client *telegram.Telegram) error {
 			}
 			nextCleanup = time.Now().Add(24 * time.Hour)
 		}
-		updates, err := client.GetUpdates(ctx, b.store.Offset)
+		timeout, err := b.retryForward(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			var apiErr *telegram.APIError
+			if errors.As(err, &apiErr) && apiErr.Code == 429 {
+				wait(retryDelay(err, time.Second))
+				continue
+			}
+			return fmt.Errorf("retry forward: %w", err)
+		}
+		updates, err := client.GetUpdates(ctx, b.store.Offset, timeout)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
 			}
 			log.Printf("poll failed: %v", err)
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(retryDelay(err, backoff)):
-			}
-			if backoff < 30*time.Second {
-				backoff *= 2
-			}
+			wait(retryDelay(err, pollDelay))
+			pollDelay = min(pollDelay*2, 30*time.Second)
 			continue
 		}
-		backoff = time.Second
-		failed := false
-		var failure error
+		pollDelay = time.Second
 		for _, update := range updates {
 			if update.UpdateID < b.store.Offset {
 				continue
 			}
 			if err := b.handleUpdate(ctx, update); err != nil {
-				log.Printf("update %d failed: %v", update.UpdateID, err)
-				var apiErr *telegram.APIError
-				if !errors.As(err, &apiErr) || (apiErr.Code != 400 && apiErr.Code != 403) {
-					failed = true
-					failure = err
+				if ctx.Err() != nil {
+					return nil
+				}
+				if !isPermanent(err) {
+					if failedID != update.UpdateID {
+						failedID, attempts, updateDelay = update.UpdateID, 0, time.Second
+					}
+					attempts++
+					delay := retryDelay(err, updateDelay)
+					log.Printf("update %d failed (attempt %d, retry in %s): %v", update.UpdateID, attempts, delay, err)
+					if attempts == 5 {
+						log.Printf("WARNING: update %d is blocking subsequent messages", update.UpdateID)
+					}
+					wait(delay)
+					updateDelay = min(updateDelay*2, 30*time.Second)
 					break
 				}
+				log.Printf("update %d rejected: %v", update.UpdateID, err)
 			}
 			if err := b.store.AdvanceOffset(update.UpdateID + 1); err != nil {
 				return fmt.Errorf("save update offset: %w", err)
 			}
-		}
-		if failed {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-time.After(retryDelay(failure, backoff)):
-			}
-			if backoff < 30*time.Second {
-				backoff *= 2
-			}
+			attempts, updateDelay = 0, time.Second
 		}
 	}
 	return nil
+}
+
+func isPermanent(err error) bool {
+	var e *telegram.APIError
+	return errors.As(err, &e) && (e.Code == 400 || e.Code == 403)
 }
 
 func retryDelay(err error, fallback time.Duration) time.Duration {

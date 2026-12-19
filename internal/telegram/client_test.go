@@ -40,7 +40,7 @@ func TestGetUpdatesIncludesCallbacks(t *testing.T) {
 	defer server.Close()
 	api := New("test")
 	api.baseURL = server.URL + "/"
-	updates, err := api.GetUpdates(context.Background(), 10)
+	updates, err := api.GetUpdates(context.Background(), 10, 60)
 	if err != nil || len(updates) != 1 || updates[0].CallbackQuery == nil || updates[0].CallbackQuery.Data != "home" {
 		t.Fatalf("callbacks: %+v %v", updates, err)
 	}

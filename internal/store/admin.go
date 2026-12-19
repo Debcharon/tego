@@ -117,6 +117,11 @@ func (s *Store) RevokeVerification(updateID, userID int64) (bool, error) {
 	if _, err := tx.Exec(`DELETE FROM verification_challenges WHERE user_id=?`, userID); err != nil {
 		return false, err
 	}
+	if count > 0 {
+		if _, err := tx.Exec("DELETE FROM pending_forwards WHERE sender_id=?", userID); err != nil {
+			return false, err
+		}
+	}
 	if updateID > 0 {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {
 			return false, err

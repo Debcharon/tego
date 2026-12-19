@@ -112,3 +112,30 @@ func TestUserListsAndRevokeVerification(t *testing.T) {
 		t.Fatalf("revoke marker: %v %v", done, err)
 	}
 }
+
+func TestActivityAndPendingRevocation(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.SetPreference(2, Preference{Name: "Old", Notification: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InitUser(2, "New"); err != nil {
+		t.Fatal(err)
+	}
+	u, found, err := s.User(2)
+	if err != nil || !found || u.LastSeen == 0 || u.Name != "New" || !s.Preference(2).Notification {
+		t.Fatal(u, err)
+	}
+	if err := s.Enqueue(PendingForward{UpdateID: 5, SenderID: 2, ChatID: 2, MessageID: 6}); err != nil {
+		t.Fatal(err)
+	}
+	if revoked, err := s.RevokeVerification(7, 2); err != nil || revoked {
+		t.Fatal(revoked, err)
+	}
+	if pending, err := s.PendingFor(2); err != nil || !pending {
+		t.Fatal("no-op revocation discarded a pending message", err)
+	}
+}

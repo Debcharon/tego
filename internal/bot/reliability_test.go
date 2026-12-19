@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,20 @@ func TestBlockedBeforeDispatch(t *testing.T) {
 		}
 		if api.forwarded != 0 || len(api.sent) != 1 || api.sent[0].text != b.text("be_blocked_alert") || b.store.Preference(2) != p {
 			t.Errorf("verification=%v blocked user dispatched: %+v", enabled, api.sent)
+		}
+	}
+}
+
+func TestForwardRefused(t *testing.T) {
+	for _, code := range []int{400, 403} {
+		b, api := testBot(t)
+		api.forwardErr = &telegram.APIError{Code: code}
+		api.failSend = true
+		if err := b.handle(context.Background(), privateMessage(2, 1, "hello"), 1); err != nil {
+			t.Error(err)
+		}
+		if len(api.sent) != 1 || api.sent[0].chatID != 2 || api.sent[0].text == "" || api.sent[0].text != b.text("forward_failed") {
+			t.Errorf("no failure notice for %d", code)
 		}
 	}
 }

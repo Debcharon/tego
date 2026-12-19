@@ -39,6 +39,9 @@ func (t *Telegram) call(ctx context.Context, method string, params any, out any)
 		return err
 	}
 	var envelope apiEnvelope
+	if resp.StatusCode >= 500 {
+		return &APIError{Code: resp.StatusCode, Description: http.StatusText(resp.StatusCode)}
+	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return fmt.Errorf("decode %s: %w", method, err)
 	}
@@ -50,9 +53,9 @@ func (t *Telegram) call(ctx context.Context, method string, params any, out any)
 	}
 	return nil
 }
-func (t *Telegram) GetUpdates(ctx context.Context, offset int64) ([]Update, error) {
+func (t *Telegram) GetUpdates(ctx context.Context, offset int64, timeout int) ([]Update, error) {
 	var result []Update
-	err := t.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": 60, "allowed_updates": []string{"message", "callback_query"}}, &result)
+	err := t.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": timeout, "allowed_updates": []string{"message", "callback_query"}}, &result)
 	return result, err
 }
 func (t *Telegram) GetMe(ctx context.Context) (User, error) {
