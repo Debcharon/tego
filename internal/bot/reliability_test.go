@@ -1,9 +1,26 @@
 package bot
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Debcharon/tego/internal/i18n"
 )
+
+func TestVisitorDisclosure(t *testing.T) {
+	for _, lang := range []string{"en", "zh_cn", "zh_cn_moe"} {
+		l, err := i18n.Load(lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"help_user", "start", "verification_required"} {
+			if !strings.Contains(l[k], "ID") || strings.Contains(l[k], "匿名") || strings.Contains(l[k], "anonymously") {
+				t.Errorf("%s/%s missing disclosure", lang, k)
+			}
+		}
+	}
+}
 
 func TestRefreshNearExpiry(t *testing.T) {
 	b, _ := testBot(t)
