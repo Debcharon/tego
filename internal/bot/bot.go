@@ -15,7 +15,7 @@ type BotAPI interface {
 	Copy(context.Context, int64, int64, int64) error
 	SendVerification(context.Context, int64, string, string, string) error
 	ClearVerification(context.Context, int64, string) error
-	SendPanel(context.Context, int64, string, [][]telegram.Button) error
+	SendPanel(context.Context, int64, string, [][]telegram.Button, int64) error
 	EditPanel(context.Context, int64, int64, string, [][]telegram.Button) error
 	AnswerCallback(context.Context, string, string, bool) error
 }

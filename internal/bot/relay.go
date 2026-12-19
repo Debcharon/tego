@@ -3,7 +3,9 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Debcharon/tego/internal/store"
@@ -18,11 +20,12 @@ func (b *Bot) notify(ctx context.Context, chatID int64, text string) {
 
 func (b *Bot) message(ctx context.Context, m *telegram.Message, updateID int64) error {
 	admin := b.adminID
-	if admin == 0 {
-		return b.say(ctx, m.Chat.ID, "please_setup_first")
-	}
 	if m.From.ID == admin {
 		if m.ReplyToMessage == nil {
+			// A numeric reply is always a message to the visitor. Only standalone IDs search.
+			if id := parseUserID(strings.TrimSpace(m.Text)); m.Chat.ID == admin && id > 0 {
+				return b.panel(ctx, fmt.Sprintf("user:%d", id), 0)
+			}
 			return b.say(ctx, admin, "reply_to_no_message")
 		}
 		sender, ok, err := b.store.Sender(m.ReplyToMessage.MessageID)
@@ -49,7 +52,7 @@ func (b *Bot) message(ctx context.Context, m *telegram.Message, updateID int64) 
 		}
 		if b.store.Preference(admin).Notification {
 			p := b.store.Preference(sender)
-			b.notify(ctx, admin, formatUser(b.text("reply_message_sent"), p.Name, sender))
+			b.notify(ctx, admin, fmt.Sprintf(b.text("reply_message_sent"), p.Name, sender))
 		}
 		return nil
 	}

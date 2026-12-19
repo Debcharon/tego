@@ -19,6 +19,7 @@ type sentMessage struct {
 type fakeAPI struct {
 	sent         []sentMessage
 	panelText    string
+	panelReplyID int64
 	panelButtons [][]telegram.Button
 	editErr      error
 	editAttempts int
@@ -146,8 +147,17 @@ func TestCommandsCannotClaimAdmin(t *testing.T) {
 }
 
 func TestUserNameIsPlainText(t *testing.T) {
-	result := formatUser("Sender: %s [Link](tg://user?id=%s)", "[x](https://example.com)", 42)
-	if !strings.Contains(result, "[x](https://example.com) 42") {
+	b, api := testBot(t)
+	m := privateMessage(2, 1, "hello")
+	m.From.FirstName = "[x](https://example.com)"
+	if err := b.handle(t.Context(), m, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.handle(t.Context(), privateMessage(1, 3, "/search 2"), 3); err != nil {
+		t.Fatal(err)
+	}
+	result := api.panelText
+	if !strings.Contains(result, "[x](https://example.com)") || !strings.Contains(result, "ID: 2") {
 		t.Fatal(result)
 	}
 }
@@ -269,7 +279,8 @@ func TestBanByIDAndCommandHelp(t *testing.T) {
 		t.Fatal("visitor help exposes admin command")
 	}
 }
-func (f *fakeAPI) SendPanel(_ context.Context, _ int64, text string, buttons [][]telegram.Button) error {
+func (f *fakeAPI) SendPanel(_ context.Context, _ int64, text string, buttons [][]telegram.Button, replyID int64) error {
+	f.panelReplyID = replyID
 	f.panelText, f.panelButtons = text, buttons
 	return nil
 }

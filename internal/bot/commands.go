@@ -27,27 +27,13 @@ func parseCommand(text, username string) (string, []string, bool) {
 	return strings.ToLower(command), parts[1:], true
 }
 
-func formatUser(pattern, name string, id int64) string {
-	// Language files retain the old %s placeholders, but plain text avoids Markdown injection from user names.
-	pattern = strings.Replace(pattern, "[Link](tg://user?id=%s)", "%s", 1)
-	pattern = strings.Replace(pattern, "[链接](tg://user?id=%s)", "%s", 1)
-	return fmt.Sprintf(pattern, name, strconv.FormatInt(id, 10))
-}
-
-func (b *Bot) replySender(m *telegram.Message) (int64, bool, error) {
-	if m.ReplyToMessage == nil {
-		return 0, false, nil
-	}
-	return b.store.Sender(m.ReplyToMessage.MessageID)
-}
-
 func (b *Bot) command(ctx context.Context, m *telegram.Message, command string, args []string, updateID int64) error {
 	id := m.From.ID
 	admin := b.adminID
 	switch command {
 	case "start":
 		if id == admin && m.Chat.ID == admin {
-			return b.panel(ctx, admin, "home")
+			return b.panel(ctx, "home", 0)
 		}
 		return b.say(ctx, m.Chat.ID, "start")
 	case "help":
@@ -66,110 +52,118 @@ func (b *Bot) command(ctx context.Context, m *telegram.Message, command string, 
 		}
 		return b.say(ctx, m.Chat.ID, "status_user")
 	case "notification":
-		p := b.store.Preference(id)
-		p.Notification = !p.Notification
-		if err := b.store.SetPreferenceForUpdate(updateID, id, p); err != nil {
+		if err := b.toggleNotification(updateID, id); err != nil {
 			return err
 		}
-		if p.Notification {
-			b.notify(ctx, m.Chat.ID, b.text("notification_on"))
-		} else {
-			b.notify(ctx, m.Chat.ID, b.text("notification_off"))
-		}
+		b.notify(ctx, m.Chat.ID, b.notificationStatus(id))
 		return nil
-	case "banlist":
+	case "banlist", "search", "info", "ban", "unban", "unverify":
 		if id != admin || m.Chat.ID != admin {
 			return b.say(ctx, m.Chat.ID, "not_an_admin")
 		}
-		return b.panel(ctx, admin, "bans:0")
-	case "unverify":
-		if id != admin || m.Chat.ID != admin {
-			return b.say(ctx, m.Chat.ID, "not_an_admin")
-		}
-		var sender int64
-		if m.ReplyToMessage != nil {
-			var ok bool
-			var err error
-			sender, ok, err = b.replySender(m)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return b.say(ctx, admin, "reply_to_message_no_data")
-			}
-		} else if len(args) == 1 {
-			var err error
-			sender, err = strconv.ParseInt(args[0], 10, 64)
-			if err != nil || sender <= 0 {
-				return b.say(ctx, admin, "user_not_found")
-			}
-		} else {
-			return b.say(ctx, admin, "reply_or_enter_id")
-		}
-		if sender == admin {
-			return b.say(ctx, admin, "admin_protected")
-		}
-		if _, exists := b.store.LookupPreference(sender); !exists {
-			return b.say(ctx, admin, "user_not_found")
-		}
-		revoked, err := b.store.RevokeVerification(updateID, sender)
-		if err != nil {
-			return err
-		}
-		if !revoked {
-			b.notify(ctx, admin, b.text("unverify_not_verified"))
-		} else {
-			b.notify(ctx, admin, fmt.Sprintf(b.text("unverify_done"), sender))
-		}
-		return nil
-	case "info", "ban", "unban":
-		if id != admin || m.Chat.ID != admin {
-			return b.say(ctx, m.Chat.ID, "not_an_admin")
-		}
-		var sender int64
-		if m.ReplyToMessage != nil {
-			var ok bool
-			var err error
-			sender, ok, err = b.replySender(m)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return b.say(ctx, admin, "reply_to_message_no_data")
-			}
-		} else if len(args) == 1 && (command == "ban" || command == "unban") {
-			var err error
-			sender, err = strconv.ParseInt(args[0], 10, 64)
-			if err != nil || sender <= 0 {
-				return b.say(ctx, admin, "user_not_found")
-			}
-		} else if command == "ban" || command == "unban" {
-			return b.say(ctx, admin, "reply_or_enter_id")
-		} else {
-			return b.say(ctx, admin, "reply_to_no_message")
-		}
-		if sender == admin && command != "info" {
-			return b.say(ctx, admin, "admin_protected")
-		}
-		p, exists := b.store.LookupPreference(sender)
-		if !exists {
-			return b.say(ctx, admin, "user_not_found")
-		}
-		if command == "info" {
-			return b.api.Send(ctx, admin, formatUser(b.text("info_data"), p.Name, sender), m.ReplyToMessage.MessageID)
-		}
-		p.Blocked = command == "ban"
-		if err := b.store.SetPreferenceForUpdate(updateID, sender, p); err != nil {
-			return err
-		}
-		key, userKey := "ban_user", "be_blocked_alert"
-		if command == "unban" {
-			key, userKey = "unban_user", "be_unbanned"
-		}
-		b.notify(ctx, admin, formatUser(b.text(key), p.Name, sender))
-		b.notify(ctx, sender, b.text(userKey))
-		return nil
 	default:
 		return b.say(ctx, m.Chat.ID, "nonexistent_command")
 	}
+
+	switch command {
+	case "banlist":
+		return b.panel(ctx, "bans:0", 0)
+	case "search":
+		if len(args) != 1 {
+			return b.say(ctx, admin, "search_hint")
+		}
+		target := parseUserID(args[0])
+		if target == 0 {
+			return b.say(ctx, admin, "user_not_found")
+		}
+		return b.panel(ctx, fmt.Sprintf("user:%d", target), 0)
+	}
+
+	var target, replyID int64
+	if m.ReplyToMessage != nil {
+		replyID = m.ReplyToMessage.MessageID
+		sender, found, err := b.store.Sender(replyID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return b.say(ctx, admin, "reply_to_message_no_data")
+		}
+		target = sender
+	} else if command == "info" {
+		return b.say(ctx, admin, "reply_to_no_message")
+	} else if len(args) == 1 {
+		target = parseUserID(args[0])
+		if target == 0 {
+			return b.say(ctx, admin, "user_not_found")
+		}
+	} else {
+		return b.say(ctx, admin, "reply_or_enter_id")
+	}
+
+	if command == "info" {
+		return b.panel(ctx, fmt.Sprintf("user:%d", target), replyID)
+	}
+	result, err := b.applyAction(ctx, command, target, updateID)
+	if err != nil {
+		return err
+	}
+	b.notify(ctx, admin, result)
+	return nil
+}
+
+func parseUserID(value string) int64 {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id <= 0 || strings.HasPrefix(value, "+") {
+		return 0
+	}
+	return id
+}
+
+func (b *Bot) toggleNotification(updateID, id int64) error {
+	p := b.store.Preference(id)
+	p.Notification = !p.Notification
+	return b.store.SetPreferenceForUpdate(updateID, id, p)
+}
+
+func (b *Bot) notificationStatus(id int64) string {
+	if b.store.Preference(id).Notification {
+		return b.text("notification_on")
+	}
+	return b.text("notification_off")
+}
+
+// Commands and confirmed panel actions share the same state changes and visitor notifications.
+func (b *Bot) applyAction(ctx context.Context, action string, id, updateID int64) (string, error) {
+	if id == b.adminID {
+		return b.text("admin_protected"), nil
+	}
+	p, found := b.store.LookupPreference(id)
+	if !found {
+		return b.text("user_not_found"), nil
+	}
+	var adminKey, visitorKey string
+	switch action {
+	case "unverify":
+		revoked, err := b.store.RevokeVerification(updateID, id)
+		if err != nil {
+			return "", err
+		}
+		if !revoked {
+			return b.text("unverify_not_verified"), nil
+		}
+		return fmt.Sprintf(b.text("unverify_done"), id), nil
+	case "ban":
+		adminKey, visitorKey = "ban_user", "be_blocked_alert"
+	case "unban":
+		adminKey, visitorKey = "unban_user", "be_unbanned"
+	default:
+		return b.text("panel_invalid"), nil
+	}
+	p.Blocked = action == "ban"
+	if err := b.store.SetPreferenceForUpdate(updateID, id, p); err != nil {
+		return "", err
+	}
+	b.notify(ctx, id, b.text(visitorKey))
+	return fmt.Sprintf(b.text(adminKey), p.Name, id), nil
 }
