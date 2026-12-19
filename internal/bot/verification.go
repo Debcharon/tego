@@ -11,7 +11,7 @@ import (
 const promptCooldown = 30 * time.Second
 
 func (b *Bot) promptVerification(ctx context.Context, m *telegram.Message, force bool) error {
-	now := time.Now().Unix()
+	now := b.clock().Unix()
 	nonce, expiresAt, promptedAt, err := b.store.Challenge(m.From.ID, now)
 	if err != nil {
 		return err
@@ -27,7 +27,7 @@ func (b *Bot) promptVerification(ctx context.Context, m *telegram.Message, force
 }
 
 func (b *Bot) acceptVerification(ctx context.Context, m *telegram.Message, updateID int64) error {
-	now := time.Now().Unix()
+	now := b.clock().Unix()
 	nonce, valid := b.verify.ParseProof(m.WebAppData.Data, m.From.ID, now)
 	if !valid {
 		return b.say(ctx, m.Chat.ID, "verification_failed")

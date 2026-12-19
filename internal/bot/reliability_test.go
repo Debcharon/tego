@@ -1,0 +1,22 @@
+package bot
+
+import (
+	"testing"
+	"time"
+)
+
+func TestRefreshNearExpiry(t *testing.T) {
+	b, _ := testBot(t)
+	now := time.Now().Unix()
+	_, expires, _, err := b.store.Challenge(2, now-599)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, renewed, _, err := b.store.Challenge(2, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renewed <= expires || renewed != now+600 {
+		t.Fatal("near-expiry button reused")
+	}
+}
