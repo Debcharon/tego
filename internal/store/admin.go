@@ -33,7 +33,11 @@ func userFilter(filter string) string {
 
 func (s *Store) UserCount(filter string) (int, error) {
 	var count int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM preferences p LEFT JOIN verified_users ON verified_users.user_id=p.user_id` + userFilter(filter)).Scan(&count)
+	query := "SELECT COUNT(*) FROM preferences p"
+	if filter == "verified" {
+		query += " LEFT JOIN verified_users ON verified_users.user_id=p.user_id"
+	}
+	err := s.db.QueryRow(query + userFilter(filter)).Scan(&count)
 	return count, err
 }
 
