@@ -39,6 +39,9 @@ func (t *Telegram) call(ctx context.Context, method string, params any, out any)
 		return err
 	}
 	var envelope apiEnvelope
+	if resp.StatusCode >= 500 {
+		return &APIError{Code: resp.StatusCode, Description: http.StatusText(resp.StatusCode)}
+	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return fmt.Errorf("decode %s: %w", method, err)
 	}
@@ -50,9 +53,9 @@ func (t *Telegram) call(ctx context.Context, method string, params any, out any)
 	}
 	return nil
 }
-func (t *Telegram) GetUpdates(ctx context.Context, offset int64) ([]Update, error) {
+func (t *Telegram) GetUpdates(ctx context.Context, offset int64, timeout int) ([]Update, error) {
 	var result []Update
-	err := t.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": 60, "allowed_updates": []string{"message", "callback_query"}}, &result)
+	err := t.call(ctx, "getUpdates", map[string]any{"offset": offset, "timeout": timeout, "allowed_updates": []string{"message", "callback_query"}}, &result)
 	return result, err
 }
 func (t *Telegram) GetMe(ctx context.Context) (User, error) {
@@ -73,9 +76,12 @@ type Button struct {
 	Data string `json:"callback_data"`
 }
 
-func (t *Telegram) SendPanel(ctx context.Context, chatID int64, text string, buttons [][]Button) error {
-	return t.call(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": text,
-		"reply_markup": map[string]any{"inline_keyboard": buttons}}, nil)
+func (t *Telegram) SendPanel(ctx context.Context, chatID int64, text string, buttons [][]Button, replyID int64) error {
+	params := map[string]any{"chat_id": chatID, "text": text, "reply_markup": map[string]any{"inline_keyboard": buttons}}
+	if replyID != 0 {
+		params["reply_parameters"] = map[string]any{"message_id": replyID}
+	}
+	return t.call(ctx, "sendMessage", params, nil)
 }
 func (t *Telegram) EditPanel(ctx context.Context, chatID, messageID int64, text string, buttons [][]Button) error {
 	return t.call(ctx, "editMessageText", map[string]any{"chat_id": chatID, "message_id": messageID, "text": text,
@@ -102,10 +108,10 @@ func (t *Telegram) Copy(ctx context.Context, chatID, sourceID, messageID int64) 
 }
 func (t *Telegram) SetCommands(ctx context.Context, adminID int64, language string) error {
 	user := [][2]string{{"start", "Start the bot"}, {"help", "Show help"}, {"notification", "Toggle confirmations"}}
-	admin := [][2]string{{"start", "Open admin panel"}, {"help", "Show help"}, {"info", "Show sender"}, {"ban", "Ban sender"}, {"unban", "Unban sender"}}
+	admin := [][2]string{{"start", "Open admin panel"}, {"help", "Show help"}, {"info", "Manage sender"}, {"search", "Find user by ID"}, {"ban", "Ban sender"}, {"unban", "Unban sender"}}
 	if language == "zh_cn" || language == "zh_cn_moe" {
 		user = [][2]string{{"start", "开始使用"}, {"help", "查看帮助"}, {"notification", "切换消息确认提示"}}
-		admin = [][2]string{{"start", "打开管理面板"}, {"help", "查看帮助"}, {"info", "查看发送者"}, {"ban", "封禁发送者"}, {"unban", "解除封禁"}}
+		admin = [][2]string{{"start", "打开管理面板"}, {"help", "查看帮助"}, {"info", "管理发送者"}, {"search", "按 ID 搜索用户"}, {"ban", "封禁发送者"}, {"unban", "解除封禁"}}
 	}
 	encode := func(entries [][2]string) []map[string]string {
 		commands := make([]map[string]string, 0, len(entries))

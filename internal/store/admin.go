@@ -33,7 +33,11 @@ func userFilter(filter string) string {
 
 func (s *Store) UserCount(filter string) (int, error) {
 	var count int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM preferences p LEFT JOIN verified_users ON verified_users.user_id=p.user_id` + userFilter(filter)).Scan(&count)
+	query := "SELECT COUNT(*) FROM preferences p"
+	if filter == "verified" {
+		query += " LEFT JOIN verified_users ON verified_users.user_id=p.user_id"
+	}
+	err := s.db.QueryRow(query + userFilter(filter)).Scan(&count)
 	return count, err
 }
 
@@ -112,6 +116,11 @@ func (s *Store) RevokeVerification(updateID, userID int64) (bool, error) {
 	}
 	if _, err := tx.Exec(`DELETE FROM verification_challenges WHERE user_id=?`, userID); err != nil {
 		return false, err
+	}
+	if count > 0 {
+		if _, err := tx.Exec("DELETE FROM pending_forwards WHERE sender_id=?", userID); err != nil {
+			return false, err
+		}
 	}
 	if updateID > 0 {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {

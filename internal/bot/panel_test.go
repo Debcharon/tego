@@ -349,3 +349,98 @@ func TestAdminProtectedFromCommandsAndPanel(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchAndInfoPanel(t *testing.T) {
+	b, api := testBot(t)
+	ctx := t.Context()
+	send := func(m *telegram.Message) {
+		t.Helper()
+		if err := b.handle(ctx, m, m.MessageID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(privateMessage(2, 1, "hello"))
+	user, found, err := b.store.User(2)
+	if err != nil || !found || user.LastSeen == 0 {
+		t.Fatal(user, err)
+	}
+	stamp := time.Unix(user.LastSeen, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+	send(privateMessage(1, 2, "/start"))
+	var search string
+	for _, row := range api.panelButtons {
+		for _, button := range row {
+			if button.Text == b.text("panel_search") {
+				search = button.Data
+			}
+		}
+	}
+	if search != "search" {
+		t.Fatal("no search button")
+	}
+	if err := b.handleUpdate(ctx, panelUpdate(3, 1, search)); err != nil || api.panelText != b.text("search_hint") {
+		t.Fatal("search hint", err)
+	}
+	send(privateMessage(1, 4, "2"))
+	if !strings.Contains(api.panelText, stamp) || !strings.Contains(api.panelText, "ID: 2") {
+		t.Fatal(api.panelText)
+	}
+	detail := api.panelText
+	send(privateMessage(1, 5, "/search 999"))
+	if api.panelText != b.text("user_not_found") {
+		t.Fatal("missing user")
+	}
+	send(privateMessage(1, 6, "/search 2"))
+	if api.panelText != detail || api.panelReplyID != 0 {
+		t.Fatal("search failed")
+	}
+	api.panelText = ""
+	send(privateMessage(3, 7, "/search 2"))
+	if api.panelText != "" || api.sent[len(api.sent)-1].text != b.text("not_an_admin") {
+		t.Fatal("visitor search")
+	}
+	reply := privateMessage(1, 8, "2")
+	reply.ReplyToMessage = &telegram.Message{MessageID: 77}
+	send(reply)
+	if api.copied != 1 || api.panelText != "" {
+		t.Fatal("numeric reply interpreted as search")
+	}
+	reply.MessageID = 9
+	reply.Text = "/info"
+	send(reply)
+	if api.panelText != detail || api.panelReplyID != 77 || api.panelButtons[0][0].Data != "confirm:ban:2" {
+		t.Fatal("info lost context or confirmation")
+	}
+	for _, action := range []string{"ban", "unban"} {
+		before := b.store.Preference(2).Blocked
+		if api.panelButtons[0][0].Data != "confirm:"+action+":2" {
+			t.Fatal(action)
+		}
+		if err := b.handleUpdate(ctx, panelUpdate(0, 1, api.panelButtons[0][0].Data)); err != nil {
+			t.Fatal(err)
+		}
+		if b.store.Preference(2).Blocked != before {
+			t.Fatal("skipped confirmation")
+		}
+		if err := b.handleUpdate(ctx, panelUpdate(0, 1, api.panelButtons[0][0].Data)); err != nil {
+			t.Fatal(err)
+		}
+		if b.store.Preference(2).Blocked == before {
+			t.Fatal(action)
+		}
+	}
+}
+
+func TestSearchValidationAndLegacyActivity(t *testing.T) {
+	b, api := testBot(t)
+	if err := b.store.SetPreference(42, store.Preference{Name: "Old"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"/search", "/search 0", "/search -2", "/search +42", "/search 4 2", "/search 9223372036854775808"} {
+		if err := b.handle(t.Context(), privateMessage(1, 1, cmd), 0); err != nil || api.panelText != "" {
+			t.Fatal(cmd, err)
+		}
+	}
+	if err := b.handle(t.Context(), privateMessage(1, 2, "/search 42"), 0); err != nil || !strings.Contains(api.panelText, b.text("last_seen_unknown")) {
+		t.Fatal(api.panelText, err)
+	}
+}

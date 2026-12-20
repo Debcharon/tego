@@ -10,6 +10,9 @@ import (
 
 const challengeLifetime = 10 * time.Minute
 
+// Leave time for CAPTCHA submission and Telegram delivery. Also used by tego-verify.
+const refreshBeforeExpiry = 30 * time.Second
+
 func (s *Store) IsVerified(userID int64) (bool, error) {
 	var id int64
 	err := s.db.QueryRow("SELECT user_id FROM verified_users WHERE user_id=?", userID).Scan(&id)
@@ -24,7 +27,7 @@ func (s *Store) Challenge(userID, now int64) (string, int64, int64, error) {
 	var expiresAt, promptedAt int64
 	err := s.db.QueryRow("SELECT nonce,expires_at,prompted_at FROM verification_challenges WHERE user_id=?", userID).
 		Scan(&nonce, &expiresAt, &promptedAt)
-	if err == nil && expiresAt > now {
+	if err == nil && expiresAt-now > int64(refreshBeforeExpiry.Seconds()) {
 		return nonce, expiresAt, promptedAt, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

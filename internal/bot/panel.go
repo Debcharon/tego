@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Debcharon/tego/internal/store"
 	"github.com/Debcharon/tego/internal/telegram"
@@ -37,12 +38,12 @@ func panelRoute(route, origin string) string {
 	return route
 }
 
-func (b *Bot) panel(ctx context.Context, chatID int64, route string) error {
+func (b *Bot) panel(ctx context.Context, route string, replyID int64) error {
 	text, buttons, err := b.panelPage(route)
 	if err != nil {
 		return err
 	}
-	return b.api.SendPanel(ctx, chatID, text, buttons)
+	return b.api.SendPanel(ctx, b.adminID, text, buttons, replyID)
 }
 
 func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
@@ -59,7 +60,7 @@ func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
 		return fmt.Sprintf(b.text("panel_home"), b.version), [][]telegram.Button{
 			{button(b.text("panel_users"), "users:0"), button(b.text("panel_bans"), "bans:0")},
 			{button(b.text("panel_verified"), "verified:0"), button(b.text("panel_status"), "status")},
-			{button(b.text("panel_settings"), "settings")},
+			{button(b.text("panel_search"), "search"), button(b.text("panel_settings"), "settings")},
 		}, nil
 	case route == "status":
 		stats, err := b.store.Statistics()
@@ -71,11 +72,10 @@ func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
 			mode = b.text("status_verification_on")
 		}
 		return fmt.Sprintf(b.text("panel_status_detail"), b.version, mode, stats.Users, stats.Banned, stats.Verified, stats.ReplyableMessages), [][]telegram.Button{back}, nil
+	case route == "search":
+		return b.text("search_hint"), [][]telegram.Button{back}, nil
 	case route == "settings":
-		state := b.text("notification_off")
-		if b.store.Preference(b.adminID).Notification {
-			state = b.text("notification_on")
-		}
+		state := b.notificationStatus(b.adminID)
 		return b.text("panel_settings") + "\n" + state, [][]telegram.Button{
 			{button(b.text("panel_toggle_notification"), "toggle")}, back,
 		}, nil
@@ -145,8 +145,8 @@ func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
 		buttons = append(buttons, back)
 		return text, buttons, nil
 	case strings.HasPrefix(route, "user:"):
-		id, err := strconv.ParseInt(strings.TrimPrefix(route, "user:"), 10, 64)
-		if err != nil || id <= 0 {
+		id := parseUserID(strings.TrimPrefix(route, "user:"))
+		if id == 0 {
 			return b.text("panel_invalid"), [][]telegram.Button{back}, nil
 		}
 		u, found, err := b.store.User(id)
@@ -163,7 +163,11 @@ func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
 		if u.Verified {
 			verified = b.text("panel_yes")
 		}
-		text := fmt.Sprintf(b.text("panel_user_detail"), u.Name, u.ID, blocked, verified)
+		lastSeen := b.text("last_seen_unknown")
+		if u.LastSeen > 0 {
+			lastSeen = time.Unix(u.LastSeen, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+		}
+		text := fmt.Sprintf(b.text("panel_user_detail"), u.Name, u.ID, blocked, verified, lastSeen)
 		buttons := [][]telegram.Button{}
 		if id != b.adminID {
 			action, label := "ban", b.text("panel_ban")
@@ -182,8 +186,8 @@ func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
 		if len(parts) != 3 {
 			return b.text("panel_invalid"), [][]telegram.Button{back}, nil
 		}
-		id, err := strconv.ParseInt(parts[2], 10, 64)
-		if err != nil || id <= 0 || id == b.adminID || !validPanelAction(parts[1]) {
+		id := parseUserID(parts[2])
+		if id == 0 || id == b.adminID || !validPanelAction(parts[1]) {
 			return b.text("panel_invalid"), [][]telegram.Button{back}, nil
 		}
 		u, found, err := b.store.User(id)
@@ -230,48 +234,19 @@ func (b *Bot) callback(ctx context.Context, query *telegram.CallbackQuery, updat
 		return b.editCallback(ctx, query.Message.MessageID, "invalid")
 	}
 	if route == "toggle" {
-		p := b.store.Preference(b.adminID)
-		p.Notification = !p.Notification
-		if err := b.store.SetPreferenceForUpdate(updateID, b.adminID, p); err != nil {
+		if err := b.toggleNotification(updateID, b.adminID); err != nil {
 			return err
 		}
 		route = "settings"
 	} else if strings.HasPrefix(route, "do:") {
-		parts := strings.Split(route, ":")
-		if len(parts) != 3 || !validPanelAction(parts[1]) {
-			route = "home"
-		} else {
-			id, err := strconv.ParseInt(parts[2], 10, 64)
-			if err != nil || id <= 0 || id == b.adminID {
-				route = "home"
-			} else {
-				_, found, err := b.store.User(id)
-				if err != nil {
-					return err
-				}
-				if !found {
-					route = "home"
-				} else {
-					if parts[1] == "unverify" {
-						if _, err := b.store.RevokeVerification(updateID, id); err != nil {
-							return err
-						}
-					} else {
-						p := b.store.Preference(id)
-						p.Blocked = parts[1] == "ban"
-						if err := b.store.SetPreferenceForUpdate(updateID, id, p); err != nil {
-							return err
-						}
-						key := "be_blocked_alert"
-						if parts[1] == "unban" {
-							key = "be_unbanned"
-						}
-						b.notify(ctx, id, b.text(key))
-					}
-					route = "user:" + parts[2]
-				}
-			}
+		action, id, ok := b.panelAction(route)
+		if !ok {
+			return b.editCallback(ctx, query.Message.MessageID, "invalid")
 		}
+		if _, err := b.applyAction(ctx, action, id, updateID); err != nil {
+			return err
+		}
+		route = fmt.Sprintf("user:%d", id)
 	}
 	return b.editCallback(ctx, query.Message.MessageID, panelRoute(route, origin))
 }
@@ -282,23 +257,17 @@ func (b *Bot) resumeCallback(ctx context.Context, query *telegram.CallbackQuery)
 	if query == nil || query.From.ID != b.adminID || query.Message == nil || query.Message.Chat.ID != b.adminID || query.Message.Chat.Type != "private" {
 		return nil
 	}
-	route := ""
 	data, origin, valid := splitPanelRoute(query.Data)
 	if !valid {
 		return nil
 	}
-	if data == "toggle" {
-		route = "settings"
-	} else if strings.HasPrefix(data, "do:") {
-		parts := strings.Split(data, ":")
-		if len(parts) == 3 && validPanelAction(parts[1]) {
-			if id, err := strconv.ParseInt(parts[2], 10, 64); err == nil && id > 0 && id != b.adminID {
-				route = "user:" + parts[2]
-			}
+	route := "settings"
+	if data != "toggle" {
+		_, id, ok := b.panelAction(data)
+		if !ok {
+			return nil
 		}
-	}
-	if route == "" {
-		return nil
+		route = fmt.Sprintf("user:%d", id)
 	}
 	return b.editCallback(ctx, query.Message.MessageID, panelRoute(route, origin))
 }
@@ -314,4 +283,13 @@ func (b *Bot) editCallback(ctx context.Context, messageID int64, route string) e
 		return nil
 	}
 	return err
+}
+
+func (b *Bot) panelAction(route string) (string, int64, bool) {
+	parts := strings.Split(route, ":")
+	if len(parts) != 3 || parts[0] != "do" || !validPanelAction(parts[1]) {
+		return "", 0, false
+	}
+	id := parseUserID(parts[2])
+	return parts[1], id, id > 0 && id != b.adminID
 }

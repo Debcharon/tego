@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -19,7 +18,7 @@ type Preference struct {
 type Store struct {
 	dir         string
 	db          *sql.DB
-	preferences map[string]Preference
+	preferences map[int64]Preference
 	Offset      int64
 }
 
@@ -27,7 +26,7 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, preferences: make(map[string]Preference)}
+	s := &Store{dir: dir, preferences: make(map[int64]Preference)}
 	dbPath := filepath.Join(dir, "bot.db")
 	var err error
 	s.db, err = sql.Open("sqlite", dbPath)
@@ -40,6 +39,8 @@ func Open(dir string) (*Store, error) {
 		`CREATE TABLE IF NOT EXISTS preferences (user_id INTEGER PRIMARY KEY, name TEXT NOT NULL, notification INTEGER NOT NULL, blocked INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS messages (admin_message_id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS pending_forwards (update_id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, attempts INTEGER NOT NULL, due_ms INTEGER NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS pending_by_sender ON pending_forwards(sender_id,update_id)`,
 		`CREATE TABLE IF NOT EXISTS deliveries (update_id INTEGER PRIMARY KEY)`,
 		`CREATE TABLE IF NOT EXISTS verified_users (user_id INTEGER PRIMARY KEY, verified_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS verification_challenges (user_id INTEGER PRIMARY KEY, nonce TEXT NOT NULL, expires_at INTEGER NOT NULL, prompted_at INTEGER NOT NULL)`,
@@ -54,6 +55,10 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	if err := s.addColumnIfMissing("messages", "created_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_preferences_recent ON preferences(last_seen DESC,user_id DESC)"); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -103,7 +108,7 @@ func (s *Store) loadData() error {
 			rows.Close()
 			return err
 		}
-		s.preferences[strconv.FormatInt(id, 10)] = p
+		s.preferences[id] = p
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -118,24 +123,20 @@ func (s *Store) loadData() error {
 }
 
 func (s *Store) InitUser(id int64, name string) error {
-	key := strconv.FormatInt(id, 10)
-	p, found := s.preferences[key]
-	if !found || p.Name != name {
+	_, err := s.db.Exec(`INSERT INTO preferences(user_id,name,notification,blocked,last_seen)
+  VALUES(?,?,0,0,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen
+  WHERE name<>excluded.name OR last_seen<>excluded.last_seen`, id, name, time.Now().Unix())
+	if err == nil {
+		p := s.preferences[id]
 		p.Name = name
-		if err := s.SetPreference(id, p); err != nil {
-			return err
-		}
+		s.preferences[id] = p
 	}
-	_, err := s.db.Exec(`UPDATE preferences SET last_seen=? WHERE user_id=?`, time.Now().Unix(), id)
 	return err
 }
-func (s *Store) Preference(id int64) Preference { return s.preferences[strconv.FormatInt(id, 10)] }
+
+func (s *Store) Preference(id int64) Preference { return s.preferences[id] }
 func (s *Store) SetPreference(id int64, p Preference) error {
-	_, err := s.db.Exec(`INSERT INTO preferences (user_id,name,notification,blocked) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,notification=excluded.notification,blocked=excluded.blocked`, id, p.Name, p.Notification, p.Blocked)
-	if err == nil {
-		s.preferences[strconv.FormatInt(id, 10)] = p
-	}
-	return err
+	return s.SetPreferenceForUpdate(0, id, p)
 }
 func (s *Store) Delivered(updateID int64) (bool, error) {
 	if updateID <= 0 {
@@ -166,8 +167,13 @@ func (s *Store) Link(updateID, messageID, senderID int64) error {
 	if _, err = tx.Exec(`INSERT INTO messages (admin_message_id,sender_id,created_at) VALUES (?,?,?) ON CONFLICT(admin_message_id) DO UPDATE SET sender_id=excluded.sender_id,created_at=excluded.created_at`, messageID, senderID, time.Now().Unix()); err != nil {
 		return err
 	}
-	if updateID > 0 {
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {
+	// A retry must clear the pending row in the same transaction as the reply mapping.
+	if updateID < s.Offset {
+		if _, err = tx.Exec("DELETE FROM pending_forwards WHERE update_id=?", updateID); err != nil {
+			return err
+		}
+	} else if updateID > 0 {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)", updateID); err != nil {
 			return err
 		}
 	}
@@ -183,6 +189,11 @@ func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference) error {
 	if _, err = tx.Exec(`INSERT INTO preferences (user_id,name,notification,blocked) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,notification=excluded.notification,blocked=excluded.blocked`, id, p.Name, p.Notification, p.Blocked); err != nil {
 		return err
 	}
+	if p.Blocked {
+		if _, err = tx.Exec("DELETE FROM pending_forwards WHERE sender_id=?", id); err != nil {
+			return err
+		}
+	}
 	if updateID > 0 {
 		if _, err = tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {
 			return err
@@ -191,7 +202,7 @@ func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.preferences[strconv.FormatInt(id, 10)] = p
+	s.preferences[id] = p
 	return nil
 }
 
@@ -229,6 +240,6 @@ func (s *Store) AdvanceOffset(next int64) error {
 func (s *Store) Directory() string { return s.dir }
 
 func (s *Store) LookupPreference(id int64) (Preference, bool) {
-	p, ok := s.preferences[strconv.FormatInt(id, 10)]
+	p, ok := s.preferences[id]
 	return p, ok
 }

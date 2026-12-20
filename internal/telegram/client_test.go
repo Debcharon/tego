@@ -40,7 +40,7 @@ func TestGetUpdatesIncludesCallbacks(t *testing.T) {
 	defer server.Close()
 	api := New("test")
 	api.baseURL = server.URL + "/"
-	updates, err := api.GetUpdates(context.Background(), 10)
+	updates, err := api.GetUpdates(context.Background(), 10, 60)
 	if err != nil || len(updates) != 1 || updates[0].CallbackQuery == nil || updates[0].CallbackQuery.Data != "home" {
 		t.Fatalf("callbacks: %+v %v", updates, err)
 	}
@@ -110,7 +110,7 @@ func TestSetCommandsScopes(t *testing.T) {
 		if visitorScope["type"] != "all_private_chats" || adminScope["type"] != "chat" || adminScope["chat_id"] != float64(42) {
 			t.Fatalf("%s: bad scopes: %+v", language, calls)
 		}
-		for index, expected := range [][]string{{"start", "help", "notification"}, {"start", "help", "info", "ban", "unban"}} {
+		for index, expected := range [][]string{{"start", "help", "notification"}, {"start", "help", "info", "search", "ban", "unban"}} {
 			var actual []string
 			for _, raw := range calls[index]["commands"].([]any) {
 				actual = append(actual, raw.(map[string]any)["command"].(string))
@@ -119,5 +119,36 @@ func TestSetCommandsScopes(t *testing.T) {
 				t.Errorf("%s: menu %d: got %v, want %v", language, index, actual, expected)
 			}
 		}
+	}
+}
+
+func TestPanelReplyAndGatewayError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/forwardMessage" {
+			http.Error(w, "Unavailable", 503)
+			return
+		}
+		var data struct {
+			Reply struct {
+				ID int64 `json:"message_id"`
+			} `json:"reply_parameters"`
+			Markup struct {
+				Buttons [][]Button `json:"inline_keyboard"`
+			} `json:"reply_markup"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&data); err != nil || data.Reply.ID != 77 || len(data.Markup.Buttons) != 1 || len(data.Markup.Buttons[0]) != 1 || data.Markup.Buttons[0][0].Data != "confirm:ban:2" {
+			t.Error(data, err)
+		}
+		w.Write([]byte(`{"ok":true,"result":{}}`))
+	}))
+	defer server.Close()
+	api := New("test")
+	api.baseURL = server.URL + "/"
+	if err := api.SendPanel(t.Context(), 1, "user", [][]Button{{{Text: "Ban", Data: "confirm:ban:2"}}}, 77); err != nil {
+		t.Fatal(err)
+	}
+	_, err := api.Forward(t.Context(), 1, 2, 3)
+	if e, ok := err.(*APIError); !ok || e.Code != 503 {
+		t.Fatal(err)
 	}
 }
