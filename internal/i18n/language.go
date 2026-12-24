@@ -25,14 +25,14 @@ func Load(name string) (map[string]string, error) {
 	for _, key := range strings.Fields(`
  start notification_on notification_off message_received_notification reply_to_no_message
  reply_to_message_no_data reply_type_not_supported reply_message_sent blocked_alert
- be_blocked_alert ban_user unban_user nonexistent_command not_an_admin reply_or_enter_id
+ be_blocked_alert nonexistent_command not_an_admin
  user_not_found be_unbanned verification_required verification_button verification_success
- verification_failed help_user help_admin status_user status_admin status_verification_on
- status_verification_off unverify_done unverify_not_verified panel_home panel_users panel_bans
+ verification_failed help_user help_admin status_verification_on
+ status_verification_off panel_home panel_users panel_bans
  panel_verified panel_status panel_settings panel_back panel_empty panel_invalid panel_status_detail
  panel_toggle_notification panel_yes panel_no panel_user_detail panel_ban panel_unban
  panel_unverify panel_confirm panel_confirm_yes panel_cancel panel_list_summary panel_list_legend
- admin_protected rate_limited last_seen_unknown panel_search search_hint forward_failed
+ rate_limited last_seen_unknown panel_search search_hint forward_failed
  `) {
 		if lang[key] == "" {
 			return nil, fmt.Errorf("language %s missing %s", name, key)

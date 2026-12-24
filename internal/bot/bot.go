@@ -58,7 +58,7 @@ func (b *Bot) handle(ctx context.Context, m *telegram.Message, updateID int64) e
 	if err := b.store.InitUser(m.From.ID, m.From.FullName()); err != nil {
 		return err
 	}
-	command, args, isCommand := parseCommand(m.Text, b.username)
+	command, isCommand := parseCommand(m.Text, b.username)
 	if visitor && b.verify != nil {
 		if m.WebAppData != nil {
 			return b.acceptVerification(ctx, m, updateID)
@@ -67,12 +67,12 @@ func (b *Bot) handle(ctx context.Context, m *telegram.Message, updateID int64) e
 		if err != nil {
 			return err
 		}
-		if !verified && command != "help" && command != "status" {
+		if !verified && command != "help" {
 			return b.promptVerification(ctx, m, command == "start")
 		}
 	}
 	if isCommand {
-		return b.command(ctx, m, command, args, updateID)
+		return b.command(ctx, m, command, updateID)
 	}
 	return b.message(ctx, m, updateID)
 }
