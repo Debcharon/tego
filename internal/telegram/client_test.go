@@ -110,7 +110,7 @@ func TestSetCommandsScopes(t *testing.T) {
 		if visitorScope["type"] != "all_private_chats" || adminScope["type"] != "chat" || adminScope["chat_id"] != float64(42) {
 			t.Fatalf("%s: bad scopes: %+v", language, calls)
 		}
-		for index, expected := range [][]string{{"start", "help", "notification"}, {"start", "help", "info", "search", "ban", "unban"}} {
+		for index, expected := range [][]string{{"start", "notification", "help"}, {"start", "info", "help"}} {
 			var actual []string
 			for _, raw := range calls[index]["commands"].([]any) {
 				actual = append(actual, raw.(map[string]any)["command"].(string))
