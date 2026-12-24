@@ -204,6 +204,38 @@ func (b *Bot) panelPage(route string) (string, [][]telegram.Button, error) {
 	return b.text("panel_invalid"), [][]telegram.Button{back}, nil
 }
 
+func parseUserID(value string) int64 {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id <= 0 || strings.HasPrefix(value, "+") {
+		return 0
+	}
+	return id
+}
+
+func (b *Bot) applyPanelAction(ctx context.Context, action string, id, updateID int64) error {
+	p, found := b.store.LookupPreference(id)
+	if !found || id == b.adminID {
+		return nil
+	}
+	var notice string
+	switch action {
+	case "unverify":
+		_, err := b.store.RevokeVerification(updateID, id)
+		return err
+	case "ban":
+		p.Blocked, notice = true, "be_blocked_alert"
+	case "unban":
+		p.Blocked, notice = false, "be_unbanned"
+	default:
+		return nil
+	}
+	if err := b.store.SetPreferenceForUpdate(updateID, id, p); err != nil {
+		return err
+	}
+	b.notify(ctx, id, b.text(notice))
+	return nil
+}
+
 func validPanelAction(action string) bool {
 	return action == "ban" || action == "unban" || action == "unverify"
 }
@@ -243,7 +275,7 @@ func (b *Bot) callback(ctx context.Context, query *telegram.CallbackQuery, updat
 		if !ok {
 			return b.editCallback(ctx, query.Message.MessageID, "invalid")
 		}
-		if _, err := b.applyAction(ctx, action, id, updateID); err != nil {
+		if err := b.applyPanelAction(ctx, action, id, updateID); err != nil {
 			return err
 		}
 		route = fmt.Sprintf("user:%d", id)

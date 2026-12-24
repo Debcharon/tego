@@ -41,7 +41,7 @@ func TestBlockedBeforeDispatch(t *testing.T) {
 		if err := b.store.SetPreference(2, p); err != nil {
 			t.Fatal(err)
 		}
-		for i, cmd := range []string{"/start", "/help", "/status", "/notification", "hello", ""} {
+		for i, cmd := range []string{"/start", "/help", "/info", "/notification", "hello", ""} {
 			m := privateMessage(2, int64(i+1), cmd)
 			if cmd == "" {
 				m.WebAppData = &telegram.WebAppData{Data: "invalid"}

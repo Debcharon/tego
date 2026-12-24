@@ -62,7 +62,7 @@ func TestVerificationGateAndProof(t *testing.T) {
 	}
 }
 
-func TestUnverifiedVisitorCanReadHelpAndStatus(t *testing.T) {
+func TestUnverifiedVisitorCommands(t *testing.T) {
 	b, api := testBot(t)
 	config, err := verification.New("https://verify.example.com/", strings.Repeat("00", 32))
 	if err != nil {
@@ -76,11 +76,15 @@ func TestUnverifiedVisitorCanReadHelpAndStatus(t *testing.T) {
 	if !strings.Contains(api.sent[len(api.sent)-1].text, "/start") {
 		t.Fatal("help unavailable before verification")
 	}
-	if err := b.handle(ctx, privateMessage(2, 2, "/status"), 0); err != nil {
-		t.Fatal(err)
+	for i, cmd := range []string{"/status", "/start", "/notification"} {
+		if err := b.handle(ctx, privateMessage(2, int64(i+2), cmd), 0); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if api.sent[len(api.sent)-1].text != b.text("status_user") {
-		t.Fatal("status unavailable before verification")
+	// The old status command prompts verification, /start forces a fresh
+	// prompt, and the next command is subject to the prompt cooldown.
+	if len(api.sent) != 3 || countText(api, 2, b.text("verification_required")) != 2 || b.store.Preference(2).Notification {
+		t.Fatalf("unexpected verification prompts or settings: %+v", api.sent)
 	}
 	if api.forwarded != 0 {
 		t.Fatal("unverified visitor was forwarded")

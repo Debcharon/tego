@@ -97,7 +97,7 @@ func TestBlockedAlertHasCooldown(t *testing.T) {
 	if err := b.handle(ctx, privateMessage(2, 2, "hello"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.handle(ctx, privateMessage(1, 3, "/ban 2"), 0); err != nil {
+	if err := b.handleUpdate(ctx, panelUpdate(3, 1, "do:ban:2")); err != nil {
 		t.Fatal(err)
 	}
 	alert := b.text("be_blocked_alert")

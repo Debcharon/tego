@@ -35,20 +35,18 @@ Compose uses the latest release, `microcharon/tego:latest`. To try unreleased fe
 
 Download the binary for your platform from [Releases](https://github.com/Debcharon/tego/releases), or run `go run .` from the project directory with Go 1.27.1 or later. Set the environment variables above first. The bot does not load `.env` itself. Use `-data-dir` to choose a data directory.
 
-## Commands
+## Private chat commands
 
-In a private chat, send `/help` to see commands for your role and installed version. Use `/status` to check the bot and `/notification` to toggle your delivery confirmations (off by default).
+| Command | Visitor | Admin |
+| --- | --- | --- |
+| `/start` | Start or request a verification button | Open the admin panel |
+| `/help` | Show visitor help | Show admin help |
+| `/notification` | Toggle delivery confirmations (off by default) | — |
+| `/info` | — | Reply to a forwarded message with this command to open the sender’s details |
 
-| Admin command | How to use it |
-| --- | --- |
-| `/start` | Open the admin panel to browse users, check status, or change settings |
-| `/info` | Reply to a forwarded message with this command to see who sent it |
-| `/search 123456789` | Find a known user by numeric ID |
-| `/ban`, `/unban` | Block or unblock a visitor |
-| `/banlist` | List blocked visitors |
-| `/unverify` | Revoke a visitor’s verification |
+Admins can also **send a numeric user ID as a separate message** to find a user. Replying with a number sends it to the visitor.
 
-To block, unblock, or revoke verification, reply to a forwarded message with the command or add the user ID, as in `/ban 123456789`. Send searches as separate messages. Replying with a number sends it to the visitor.
+Open the user’s details to ban, unban, or revoke verification. Each action requires confirmation. The admin panel also lists banned and verified users and shows bot status. Use Settings to toggle reply confirmations.
 
 ## Optional visitor verification
 

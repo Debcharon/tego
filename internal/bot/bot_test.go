@@ -3,6 +3,8 @@ package bot
 import (
 	"context"
 	"errors"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,12 +98,10 @@ func TestRelayReplyAndBan(t *testing.T) {
 	if api.copied != 1 {
 		t.Fatal("admin answer not copied")
 	}
-	ban := privateMessage(1, 12, "/ban")
-	ban.ReplyToMessage = &telegram.Message{MessageID: 77}
-	if err := b.handle(ctx, ban, 0); err != nil {
+	if err := b.handleUpdate(ctx, panelUpdate(12, 1, "do:ban:2")); err != nil {
 		t.Fatal(err)
 	}
-	if !b.store.Preference(2).Blocked {
+	if !b.store.Preference(2).Blocked || countText(api, 2, b.text("be_blocked_alert")) != 1 {
 		t.Fatal("sender not banned")
 	}
 	if err := b.handle(ctx, privateMessage(2, 13, "again"), 0); err != nil {
@@ -110,10 +110,10 @@ func TestRelayReplyAndBan(t *testing.T) {
 	if api.forwarded != 1 {
 		t.Fatal("banned user forwarded")
 	}
-	if err := b.handle(ctx, privateMessage(1, 14, "/unban 2"), 0); err != nil {
+	if err := b.handleUpdate(ctx, panelUpdate(14, 1, "do:unban:2")); err != nil {
 		t.Fatal(err)
 	}
-	if b.store.Preference(2).Blocked {
+	if b.store.Preference(2).Blocked || countText(api, 2, b.text("be_unbanned")) != 1 {
 		t.Fatal("sender not unbanned")
 	}
 	reloaded, err := store.Open(b.store.Directory())
@@ -153,7 +153,7 @@ func TestUserNameIsPlainText(t *testing.T) {
 	if err := b.handle(t.Context(), m, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.handle(t.Context(), privateMessage(1, 3, "/search 2"), 3); err != nil {
+	if err := b.handle(t.Context(), privateMessage(1, 3, "2"), 3); err != nil {
 		t.Fatal(err)
 	}
 	result := api.panelText
@@ -248,37 +248,6 @@ func TestSQLiteErrorIsReturned(t *testing.T) {
 	}
 }
 
-func TestBanByIDAndCommandHelp(t *testing.T) {
-	b, api := testBot(t)
-	ctx := context.Background()
-	if err := b.handle(ctx, privateMessage(2, 10, "hello"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.handle(ctx, privateMessage(3, 11, "/ban 2"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if b.store.Preference(2).Blocked {
-		t.Fatal("visitor banned another user")
-	}
-	if err := b.handle(ctx, privateMessage(1, 12, "/ban 2"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if !b.store.Preference(2).Blocked {
-		t.Fatal("admin ban by ID failed")
-	}
-	if err := b.handle(ctx, privateMessage(1, 13, "/help"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(api.sent[len(api.sent)-1].text, "/ban <user ID>") {
-		t.Fatal("admin help missing ban usage")
-	}
-	if err := b.handle(ctx, privateMessage(3, 14, "/help"), 0); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(api.sent[len(api.sent)-1].text, "/ban") {
-		t.Fatal("visitor help exposes admin command")
-	}
-}
 func (f *fakeAPI) SendPanel(_ context.Context, _ int64, text string, buttons [][]telegram.Button, replyID int64) error {
 	f.panelReplyID = replyID
 	f.panelText, f.panelButtons = text, buttons
@@ -297,25 +266,82 @@ func (f *fakeAPI) AnswerCallback(_ context.Context, _ string, _ string, _ bool) 
 	return nil
 }
 
-func TestStatusReplacesPing(t *testing.T) {
+func TestRemovedCommandsAreNotRelayedOrExecuted(t *testing.T) {
 	b, api := testBot(t)
-	ctx := context.Background()
-	if err := b.handle(ctx, privateMessage(1, 1, "/status"), 0); err != nil {
+	if err := b.store.InitUser(2, "User"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(api.sent[len(api.sent)-1].text, "Verification: disabled") {
-		t.Fatal("admin status missing verification mode")
-	}
-	if err := b.handle(ctx, privateMessage(2, 2, "/status"), 0); err != nil {
+	if err := b.store.Link(0, 77, 2); err != nil {
 		t.Fatal(err)
 	}
-	if api.sent[len(api.sent)-1].text != b.text("status_user") {
-		t.Fatal("visitor status leaked admin details")
+	for _, cmd := range []string{"/status", "/search 2", "/banlist", "/ban 2", "/unban 2", "/unverify 2", "/BAN@TestBot", "/ping"} {
+		reply := privateMessage(1, 10, cmd)
+		reply.ReplyToMessage = &telegram.Message{MessageID: 77}
+		for _, m := range []*telegram.Message{reply, privateMessage(1, 11, cmd), privateMessage(2, 12, cmd)} {
+			id := m.From.ID
+			api.sent = nil
+			if err := b.handle(t.Context(), m, 0); err != nil {
+				t.Fatal(err)
+			}
+			if len(api.sent) != 1 || api.sent[0].chatID != id || api.sent[0].text != b.text("nonexistent_command") {
+				t.Fatalf("%s from %d: unexpected response %+v", cmd, id, api.sent)
+			}
+			if api.copied != 0 || api.forwarded != 0 || api.panelText != "" || b.store.Preference(2).Blocked {
+				t.Fatalf("%s from %d was relayed or executed", cmd, id)
+			}
+		}
 	}
-	if err := b.handle(ctx, privateMessage(2, 3, "/ping"), 0); err != nil {
-		t.Fatal(err)
+}
+
+func TestRoleSpecificCommands(t *testing.T) {
+	b, api := testBot(t)
+	for _, tc := range []struct {
+		id        int64
+		cmd, want string
+	}{
+		{1, "/notification", "nonexistent_command"},
+		{2, "/info", "not_an_admin"},
+		{1, "/info", "reply_to_no_message"},
+		{2, "/start@TestBot payload", "start"},
+		{2, "/notification", "notification_on"},
+		{2, "/notification", "notification_off"},
+	} {
+		api.sent = nil
+		if err := b.handle(t.Context(), privateMessage(tc.id, 1, tc.cmd), 0); err != nil {
+			t.Fatal(err)
+		}
+		if len(api.sent) != 1 || api.sent[0].text != b.text(tc.want) || api.panelText != "" {
+			t.Fatalf("%s from %d: got %+v, want %s", tc.cmd, tc.id, api.sent, tc.want)
+		}
 	}
-	if api.sent[len(api.sent)-1].text != b.text("nonexistent_command") {
-		t.Fatal("ping still active")
+	if b.store.Preference(1).Notification || b.store.Preference(2).Notification {
+		t.Fatal("unexpected notification preference")
+	}
+}
+
+func TestHelpListsCommandsForEachRole(t *testing.T) {
+	command := regexp.MustCompile(`(?m)^/[a-z]+`)
+	for _, locale := range []string{"en", "zh_cn", "zh_cn_moe"} {
+		b, api := testBot(t)
+		lang, err := i18n.Load(locale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.lang = lang
+		for _, tc := range []struct {
+			id   int64
+			want []string
+		}{
+			{1, []string{"/start", "/info", "/help"}},
+			{2, []string{"/start", "/notification", "/help"}},
+		} {
+			if err := b.handle(t.Context(), privateMessage(tc.id, 1, "/help"), 0); err != nil {
+				t.Fatal(err)
+			}
+			got := command.FindAllString(api.sent[len(api.sent)-1].text, -1)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s user %d: got %v, want %v", locale, tc.id, got, tc.want)
+			}
+		}
 	}
 }

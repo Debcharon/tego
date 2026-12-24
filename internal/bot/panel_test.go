@@ -18,7 +18,7 @@ func panelUpdate(id int64, actor int64, data string) telegram.Update {
 	}}
 }
 
-func TestAdminStartPanelAndBanlist(t *testing.T) {
+func TestAdminPanelNavigation(t *testing.T) {
 	b, api := testBot(t)
 	ctx := context.Background()
 	if err := b.handle(ctx, privateMessage(1, 1, "/start"), 1); err != nil {
@@ -33,25 +33,42 @@ func TestAdminStartPanelAndBanlist(t *testing.T) {
 	if len(api.sent) == 0 || api.sent[len(api.sent)-1].text != b.text("start") {
 		t.Fatal("visitor start changed")
 	}
-	if err := b.handle(ctx, privateMessage(2, 3, "hello"), 3); err != nil {
+	if err := b.store.SetPreference(2, store.Preference{Name: "User", Blocked: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.handle(ctx, privateMessage(1, 4, "/ban 2"), 4); err != nil {
-		t.Fatal(err)
+	clickPanelButton(t, b, api, "bans:0")
+	if !strings.Contains(api.panelText, "Banned users") || api.panelButtons[0][0].Data != "user:2|bans:0" {
+		t.Fatal("missing banned user")
 	}
-	if err := b.handle(ctx, privateMessage(1, 5, "/banlist"), 5); err != nil {
-		t.Fatal(err)
+	clickPanelButton(t, b, api, "home")
+	clickPanelButton(t, b, api, "status")
+	if !strings.Contains(api.panelText, "Verification: disabled") || !strings.Contains(api.panelText, "Banned: 1") {
+		t.Fatal("missing panel status", api.panelText)
 	}
-	if !strings.Contains(api.panelText, "Banned users") || !strings.Contains(api.panelButtons[0][0].Text, "2") {
-		t.Fatal("banlist missing user")
+	clickPanelButton(t, b, api, "home")
+	clickPanelButton(t, b, api, "settings")
+	if !strings.Contains(api.panelText, b.text("notification_off")) {
+		t.Fatal("missing notification setting")
 	}
-	before := api.panelText
-	if err := b.handle(ctx, privateMessage(3, 6, "/banlist"), 6); err != nil {
-		t.Fatal(err)
+	clickPanelButton(t, b, api, "toggle")
+	if !b.store.Preference(1).Notification || !strings.Contains(api.panelText, b.text("notification_on")) {
+		t.Fatal("settings did not enable reply confirmations")
 	}
-	if api.panelText != before {
-		t.Fatal("visitor opened banlist")
+}
+
+func clickPanelButton(t *testing.T, b *Bot, api *fakeAPI, route string) {
+	t.Helper()
+	for _, row := range api.panelButtons {
+		for _, btn := range row {
+			if btn.Data == route {
+				if err := b.handleUpdate(t.Context(), panelUpdate(0, b.adminID, btn.Data)); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		}
 	}
+	t.Fatalf("missing button %q in %+v", route, api.panelButtons)
 }
 
 func TestPanelCallbackAuthorizationAndConfirmation(t *testing.T) {
@@ -60,7 +77,7 @@ func TestPanelCallbackAuthorizationAndConfirmation(t *testing.T) {
 	if err := b.handle(ctx, privateMessage(2, 1, "hello"), 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.handleUpdate(ctx, panelUpdate(10, 2, "confirm:ban:2")); err != nil {
+	if err := b.handleUpdate(ctx, panelUpdate(10, 2, "do:ban:2")); err != nil {
 		t.Fatal(err)
 	}
 	if b.store.Preference(2).Blocked {
@@ -89,7 +106,7 @@ func TestPanelCallbackAuthorizationAndConfirmation(t *testing.T) {
 	}
 }
 
-func TestUnverifyCommand(t *testing.T) {
+func TestRevokeVerificationFromPanel(t *testing.T) {
 	b, api := testBot(t)
 	ctx := context.Background()
 	if err := b.store.InitUser(2, "User"); err != nil {
@@ -103,20 +120,22 @@ func TestUnverifyCommand(t *testing.T) {
 	if accepted, err := b.store.ConsumeProof(0, 2, nonce, now); err != nil || !accepted {
 		t.Fatalf("verify: %v %v", accepted, err)
 	}
-	if err := b.handle(ctx, privateMessage(3, 1, "/unverify 2"), 1); err != nil {
+	if err := b.handleUpdate(ctx, panelUpdate(1, 2, "do:unverify:2")); err != nil {
 		t.Fatal(err)
 	}
-	if verified, _ := b.store.IsVerified(2); !verified {
-		t.Fatal("visitor revoked verification")
+	if verified, err := b.store.IsVerified(2); err != nil || !verified {
+		t.Fatal("visitor revoked verification", err)
 	}
-	if err := b.handle(ctx, privateMessage(1, 2, "/unverify 2"), 2); err != nil {
+	if err := b.handle(ctx, privateMessage(1, 2, "2"), 2); err != nil {
 		t.Fatal(err)
 	}
-	if verified, _ := b.store.IsVerified(2); verified {
-		t.Fatal("admin did not revoke verification")
+	clickPanelButton(t, b, api, "confirm:unverify:2")
+	if verified, err := b.store.IsVerified(2); err != nil || !verified {
+		t.Fatal("verification revoked before confirmation", err)
 	}
-	if !strings.Contains(api.sent[len(api.sent)-1].text, "revoked") {
-		t.Fatal("missing confirmation")
+	clickPanelButton(t, b, api, "do:unverify:2")
+	if verified, err := b.store.IsVerified(2); err != nil || verified || !strings.Contains(api.panelText, "Verified: no") {
+		t.Fatal("verification not revoked", api.panelText, err)
 	}
 }
 
@@ -299,54 +318,38 @@ func TestPanelEmptyListsAndInvalidOrigins(t *testing.T) {
 	}
 }
 
-func TestAdminProtectedFromCommandsAndPanel(t *testing.T) {
+func TestPanelProtectsAdmin(t *testing.T) {
 	for _, action := range []string{"ban", "unban", "unverify"} {
-		for _, reply := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/reply=%t", action, reply), func(t *testing.T) {
-				b, api := testBot(t)
-				ctx := context.Background()
-				initial := store.Preference{Name: "User", Blocked: action == "unban"}
-				if err := b.store.SetPreference(1, initial); err != nil {
+		t.Run(action, func(t *testing.T) {
+			b, api := testBot(t)
+			ctx := context.Background()
+			initial := store.Preference{Name: "User", Blocked: action == "unban"}
+			if err := b.store.SetPreference(1, initial); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Unix()
+			nonce, _, _, err := b.store.Challenge(1, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := b.store.ConsumeProof(0, 1, nonce, now); err != nil || !ok {
+				t.Fatalf("verify: %v %v", ok, err)
+			}
+			for i, route := range []string{"user:1|users:2", "confirm:" + action + ":1|users:2", "do:" + action + ":1|users:2"} {
+				if err := b.handleUpdate(ctx, panelUpdate(int64(i+2), 1, route)); err != nil {
 					t.Fatal(err)
 				}
-				now := time.Now().Unix()
-				nonce, _, _, err := b.store.Challenge(1, now)
-				if err != nil {
-					t.Fatal(err)
+				if i == 0 && len(api.panelButtons) != 1 {
+					t.Fatal("admin detail exposes mutation buttons")
 				}
-				if ok, err := b.store.ConsumeProof(0, 1, nonce, now); err != nil || !ok {
-					t.Fatalf("verify: %v %v", ok, err)
-				}
-				m := privateMessage(1, 1, "/"+action+" 1")
-				if reply {
-					if err := b.store.Link(0, 77, 1); err != nil {
-						t.Fatal(err)
-					}
-					m.Text = "/" + action
-					m.ReplyToMessage = &telegram.Message{MessageID: 77}
-				}
-				if err := b.handle(ctx, m, 1); err != nil {
-					t.Fatal(err)
-				}
-				if len(api.sent) != 1 || api.sent[0].text != b.text("admin_protected") {
-					t.Fatal("missing admin protection response")
-				}
-				for i, route := range []string{"user:1|users:2", "confirm:" + action + ":1|users:2", "do:" + action + ":1|users:2"} {
-					if err := b.handleUpdate(ctx, panelUpdate(int64(i+2), 1, route)); err != nil {
-						t.Fatal(err)
-					}
-					if i == 0 && len(api.panelButtons) != 1 {
-						t.Fatal("admin detail exposes mutation buttons")
-					}
-				}
-				if b.store.Preference(1) != initial {
-					t.Fatal("admin preference changed")
-				}
-				if yes, err := b.store.IsVerified(1); err != nil || !yes {
-					t.Fatalf("admin verification changed: %v %v", yes, err)
-				}
-			})
-		}
+			}
+			if b.store.Preference(1) != initial {
+				t.Fatal("admin preference changed")
+			}
+			if yes, err := b.store.IsVerified(1); err != nil || !yes {
+				t.Fatalf("admin verification changed: %v %v", yes, err)
+			}
+		})
 	}
 }
 
@@ -366,38 +369,24 @@ func TestSearchAndInfoPanel(t *testing.T) {
 	}
 	stamp := time.Unix(user.LastSeen, 0).UTC().Format("2006-01-02 15:04:05 UTC")
 	send(privateMessage(1, 2, "/start"))
-	var search string
-	for _, row := range api.panelButtons {
-		for _, button := range row {
-			if button.Text == b.text("panel_search") {
-				search = button.Data
-			}
-		}
-	}
-	if search != "search" {
-		t.Fatal("no search button")
-	}
-	if err := b.handleUpdate(ctx, panelUpdate(3, 1, search)); err != nil || api.panelText != b.text("search_hint") {
-		t.Fatal("search hint", err)
+	clickPanelButton(t, b, api, "search")
+	if api.panelText != b.text("search_hint") {
+		t.Fatal("missing search instructions")
 	}
 	send(privateMessage(1, 4, "2"))
 	if !strings.Contains(api.panelText, stamp) || !strings.Contains(api.panelText, "ID: 2") {
 		t.Fatal(api.panelText)
 	}
 	detail := api.panelText
-	send(privateMessage(1, 5, "/search 999"))
+	send(privateMessage(1, 5, "999"))
 	if api.panelText != b.text("user_not_found") {
 		t.Fatal("missing user")
 	}
-	send(privateMessage(1, 6, "/search 2"))
+	send(privateMessage(1, 6, "2"))
 	if api.panelText != detail || api.panelReplyID != 0 {
 		t.Fatal("search failed")
 	}
 	api.panelText = ""
-	send(privateMessage(3, 7, "/search 2"))
-	if api.panelText != "" || api.sent[len(api.sent)-1].text != b.text("not_an_admin") {
-		t.Fatal("visitor search")
-	}
 	reply := privateMessage(1, 8, "2")
 	reply.ReplyToMessage = &telegram.Message{MessageID: 77}
 	send(reply)
@@ -412,21 +401,19 @@ func TestSearchAndInfoPanel(t *testing.T) {
 	}
 	for _, action := range []string{"ban", "unban"} {
 		before := b.store.Preference(2).Blocked
-		if api.panelButtons[0][0].Data != "confirm:"+action+":2" {
-			t.Fatal(action)
-		}
-		if err := b.handleUpdate(ctx, panelUpdate(0, 1, api.panelButtons[0][0].Data)); err != nil {
-			t.Fatal(err)
-		}
+		clickPanelButton(t, b, api, "confirm:"+action+":2")
 		if b.store.Preference(2).Blocked != before {
 			t.Fatal("skipped confirmation")
 		}
-		if err := b.handleUpdate(ctx, panelUpdate(0, 1, api.panelButtons[0][0].Data)); err != nil {
-			t.Fatal(err)
-		}
+		clickPanelButton(t, b, api, "do:"+action+":2")
 		if b.store.Preference(2).Blocked == before {
 			t.Fatal(action)
 		}
+	}
+	api.panelText = ""
+	send(privateMessage(3, 10, "2"))
+	if api.panelText != "" || api.forwarded != 2 {
+		t.Fatal("visitor's numeric message was not forwarded")
 	}
 }
 
@@ -435,12 +422,12 @@ func TestSearchValidationAndLegacyActivity(t *testing.T) {
 	if err := b.store.SetPreference(42, store.Preference{Name: "Old"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, cmd := range []string{"/search", "/search 0", "/search -2", "/search +42", "/search 4 2", "/search 9223372036854775808"} {
+	for _, cmd := range []string{"", "0", "-2", "+42", "4 2", "9223372036854775808"} {
 		if err := b.handle(t.Context(), privateMessage(1, 1, cmd), 0); err != nil || api.panelText != "" {
 			t.Fatal(cmd, err)
 		}
 	}
-	if err := b.handle(t.Context(), privateMessage(1, 2, "/search 42"), 0); err != nil || !strings.Contains(api.panelText, b.text("last_seen_unknown")) {
+	if err := b.handle(t.Context(), privateMessage(1, 2, "42"), 0); err != nil || !strings.Contains(api.panelText, b.text("last_seen_unknown")) {
 		t.Fatal(api.panelText, err)
 	}
 }

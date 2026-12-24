@@ -107,11 +107,11 @@ func (t *Telegram) Copy(ctx context.Context, chatID, sourceID, messageID int64) 
 	return t.call(ctx, "copyMessage", map[string]any{"chat_id": chatID, "from_chat_id": sourceID, "message_id": messageID}, nil)
 }
 func (t *Telegram) SetCommands(ctx context.Context, adminID int64, language string) error {
-	user := [][2]string{{"start", "Start the bot"}, {"help", "Show help"}, {"notification", "Toggle confirmations"}}
-	admin := [][2]string{{"start", "Open admin panel"}, {"help", "Show help"}, {"info", "Manage sender"}, {"search", "Find user by ID"}, {"ban", "Ban sender"}, {"unban", "Unban sender"}}
+	user := [][2]string{{"start", "Start the bot"}, {"notification", "Toggle delivery confirmations"}, {"help", "Show help"}}
+	admin := [][2]string{{"start", "Open admin panel"}, {"info", "Reply to manage the sender"}, {"help", "Show help"}}
 	if language == "zh_cn" || language == "zh_cn_moe" {
-		user = [][2]string{{"start", "开始使用"}, {"help", "查看帮助"}, {"notification", "切换消息确认提示"}}
-		admin = [][2]string{{"start", "打开管理面板"}, {"help", "查看帮助"}, {"info", "管理发送者"}, {"search", "按 ID 搜索用户"}, {"ban", "封禁发送者"}, {"unban", "解除封禁"}}
+		user = [][2]string{{"start", "开始使用"}, {"notification", "切换送达提示"}, {"help", "查看帮助"}}
+		admin = [][2]string{{"start", "打开管理面板"}, {"info", "回复转发消息管理发送者"}, {"help", "查看帮助"}}
 	}
 	encode := func(entries [][2]string) []map[string]string {
 		commands := make([]map[string]string, 0, len(entries))
