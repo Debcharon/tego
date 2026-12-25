@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"strconv"
 	"time"
 )
 
@@ -17,7 +18,7 @@ type UserRecord struct {
 }
 
 type Stats struct {
-	Users, Banned, Verified, ReplyableMessages int64
+	Users, Banned, Verified, ReplyableMessages, Pending int64
 }
 
 func userFilter(filter string) string {
@@ -92,6 +93,7 @@ func (s *Store) Statistics() (Stats, error) {
 		{`SELECT COUNT(*) FROM preferences WHERE blocked=1`, &v.Banned},
 		{`SELECT COUNT(*) FROM verified_users`, &v.Verified},
 		{`SELECT COUNT(*) FROM messages`, &v.ReplyableMessages},
+		{`SELECT COUNT(*) FROM pending_forwards`, &v.Pending},
 	} {
 		if err := s.db.QueryRow(item.query).Scan(item.target); err != nil {
 			return Stats{}, err
@@ -121,13 +123,11 @@ func (s *Store) RevokeVerification(updateID, userID int64) (bool, error) {
 		if _, err := tx.Exec("DELETE FROM pending_forwards WHERE sender_id=?", userID); err != nil {
 			return false, err
 		}
-	}
-	if updateID > 0 {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {
+		if err := recordAction(tx, "unverify", strconv.FormatInt(userID, 10), time.Now()); err != nil {
 			return false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commitUpdate(tx, updateID); err != nil {
 		return false, err
 	}
 	return count > 0, nil
@@ -140,6 +140,9 @@ func (s *Store) Cleanup(now time.Time) (int64, int64, error) {
 		return 0, 0, err
 	}
 	defer tx.Rollback()
+	if err := pruneEvents(tx, now); err != nil {
+		return 0, 0, err
+	}
 	challengeResult, err := tx.Exec(`DELETE FROM verification_challenges WHERE expires_at<=?`, now.Unix())
 	if err != nil {
 		return 0, 0, err

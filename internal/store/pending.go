@@ -9,6 +9,13 @@ type PendingForward struct {
 	DueMS                                 int64
 }
 
+// Probe only the first n entries even when the backlog is large.
+func (s *Store) PendingAtLeast(n int) (bool, error) {
+	var found bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pending_forwards LIMIT 1 OFFSET ?)", n-1).Scan(&found)
+	return found, err
+}
+
 func (s *Store) PendingFor(senderID int64) (bool, error) {
 	var pending bool
 	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pending_forwards WHERE sender_id=?)", senderID).Scan(&pending)

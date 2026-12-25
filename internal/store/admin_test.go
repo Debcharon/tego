@@ -102,6 +102,9 @@ func TestUserListsAndRevokeVerification(t *testing.T) {
 	if revoked, err := s.RevokeVerification(100, 2); err != nil || !revoked {
 		t.Fatalf("revoke: %v %v", revoked, err)
 	}
+	if rows, _, err := s.Events("actions", 0); err != nil || len(rows) != 1 || rows[0].Kind != "unverify" || rows[0].Value != "2" {
+		t.Fatal(rows, err)
+	}
 	if yes, err := s.IsVerified(2); err != nil || yes {
 		t.Fatalf("still verified: %v %v", yes, err)
 	}

@@ -36,6 +36,18 @@ func Open(dir string) (*Store, error) {
 	s.db.SetMaxOpenConns(1)
 	for _, statement := range []string{
 		`PRAGMA busy_timeout=5000`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY CHECK(id=1),
+			admin_lang TEXT NOT NULL CHECK(admin_lang IN ('en','zh_cn','zh_cn_moe')),
+			visitor_lang TEXT NOT NULL CHECK(visitor_lang IN ('auto','en','zh_cn','zh_cn_moe')),
+			log_level TEXT NOT NULL CHECK(log_level IN ('INFO','WARN','ERROR')),
+			retention_days INTEGER NOT NULL CHECK(retention_days IN (7,30,90)),
+			debug_until INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS events (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, category TEXT NOT NULL,
+			kind TEXT NOT NULL, value TEXT NOT NULL DEFAULT '', code INTEGER NOT NULL DEFAULT 0,
+			retry_after INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 1)`,
+		`CREATE INDEX IF NOT EXISTS events_recent ON events(category,created_at DESC,id DESC)`,
 		`CREATE TABLE IF NOT EXISTS preferences (user_id INTEGER PRIMARY KEY, name TEXT NOT NULL, notification INTEGER NOT NULL, blocked INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS messages (admin_message_id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
