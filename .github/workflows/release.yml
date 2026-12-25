@@ -24,9 +24,7 @@ jobs:
           release_date="20${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
           [[ "$(date -u -d "$release_date" +%Y-%m-%d 2>/dev/null)" == "$release_date" ]] || { echo "Invalid release date" >&2; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/master
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - run: go test ./...
       - run: go vet ./...
 
@@ -72,14 +70,14 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - name: Package release binaries
+        id: package
         shell: bash
         run: |
           set -euo pipefail
           version="$GITHUB_REF_NAME"
+          go_version=""
           mkdir -p dist
           for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
             os="${target%/*}"
@@ -91,6 +89,12 @@ jobs:
             if [[ "$os" == windows ]]; then binary="tego.exe"; fi
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
               -ldflags="-s -w -X main.version=$version" -o "$work/$binary" .
+            built_with="$(go version -m -json "$work/$binary" | jq -er '.GoVersion')"
+            if [[ -n "$go_version" && "$built_with" != "$go_version" ]]; then
+              echo "$target was built with $built_with, expected $go_version" >&2
+              exit 1
+            fi
+            go_version="$built_with"
             cp README.md README_CN.md LICENSE "$work/"
             cp .env.example "$work/"
             if [[ "$os" == windows ]]; then
@@ -101,7 +105,12 @@ jobs:
             rm -rf "$work"
           done
           (cd dist && sha256sum tego_* > checksums.txt)
+          echo "go_version=${go_version#go}" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          GO_VERSION: ${{ steps.package.outputs.go_version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" \
+            --notes "Release binaries were built with Go $GO_VERSION." \
+            --generate-notes --verify-tag
