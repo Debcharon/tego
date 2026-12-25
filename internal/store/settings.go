@@ -12,6 +12,53 @@ type Settings struct {
 	DebugUntil                       int64
 }
 
+// SQLite requires rebuilding the table to expand the language CHECK constraints.
+// Unversioned databases may predate the settings panel entirely.
+func (s *Store) migrateSettings() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version >= 1 {
+		return nil
+	}
+	var existing bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='settings')").Scan(&existing); err != nil {
+		return err
+	}
+	if existing {
+		if _, err := tx.Exec("ALTER TABLE settings RENAME TO settings_old"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`CREATE TABLE settings (
+		id INTEGER PRIMARY KEY CHECK(id=1),
+		admin_lang TEXT NOT NULL CHECK(admin_lang IN ('en','zh_cn','zh_cn_moe','zh_tw','ru','de')),
+		visitor_lang TEXT NOT NULL CHECK(visitor_lang IN ('auto','en','zh_cn','zh_cn_moe','zh_tw','ru','de')),
+		log_level TEXT NOT NULL CHECK(log_level IN ('INFO','WARN','ERROR')),
+		retention_days INTEGER NOT NULL CHECK(retention_days IN (7,30,90)),
+		debug_until INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	if existing {
+		if _, err := tx.Exec(`INSERT INTO settings SELECT id,admin_lang,visitor_lang,log_level,retention_days,debug_until FROM settings_old`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DROP TABLE settings_old"); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("PRAGMA user_version=1"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // LoadSettings initializes the panel defaults only when no settings exist.
 func (s *Store) LoadSettings() (Settings, error) {
 	var cfg Settings

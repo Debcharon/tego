@@ -1,9 +1,52 @@
 package store
 
 import (
+	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestMigrateLanguageConstraints(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "bot.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE settings (
+		id INTEGER PRIMARY KEY CHECK(id=1),
+		admin_lang TEXT NOT NULL CHECK(admin_lang IN ('en','zh_cn','zh_cn_moe')),
+		visitor_lang TEXT NOT NULL CHECK(visitor_lang IN ('auto','en','zh_cn','zh_cn_moe')),
+		log_level TEXT NOT NULL CHECK(log_level IN ('INFO','WARN','ERROR')),
+		retention_days INTEGER NOT NULL CHECK(retention_days IN (7,30,90)),
+		debug_until INTEGER NOT NULL);
+		INSERT INTO settings VALUES(1,'zh_cn_moe','zh_cn','WARN',90,12345)`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	want := Settings{AdminLang: "zh_cn_moe", VisitorLang: "zh_cn", LogLevel: "WARN", RetentionDays: 90, DebugUntil: 12345}
+	if got, err := s.LoadSettings(); err != nil || got != want {
+		t.Fatalf("after migration got %+v, want %+v, err = %v", got, want, err)
+	}
+	for _, code := range []string{"zh_tw", "ru", "de"} {
+		want.AdminLang, want.VisitorLang = code, code
+		if err := s.SaveSettings(0, want, "admin", code, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.LoadSettings(); err != nil || got != want {
+			t.Fatalf("after saving %s got %+v, want %+v, err = %v", code, got, want, err)
+		}
+	}
+	want.AdminLang = "auto"
+	if err := s.SaveSettings(0, want, "admin", "auto", time.Now()); err == nil {
+		t.Fatal("admin language must still reject auto")
+	}
+}
 
 func TestPanelDefaultsAndSavedLanguage(t *testing.T) {
 	s, err := Open(t.TempDir())
