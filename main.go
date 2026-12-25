@@ -15,7 +15,7 @@ import (
 	"github.com/Debcharon/tego/internal/telegram"
 )
 
-var version = "v1.261224.0"
+var version = "v1.261225.0"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
