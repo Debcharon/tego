@@ -38,13 +38,6 @@ func Open(dir string) (*Store, error) {
 	s.db.SetMaxOpenConns(1)
 	for _, statement := range []string{
 		`PRAGMA busy_timeout=5000`,
-		`CREATE TABLE IF NOT EXISTS settings (
-			id INTEGER PRIMARY KEY CHECK(id=1),
-			admin_lang TEXT NOT NULL CHECK(admin_lang IN ('en','zh_cn','zh_cn_moe')),
-			visitor_lang TEXT NOT NULL CHECK(visitor_lang IN ('auto','en','zh_cn','zh_cn_moe')),
-			log_level TEXT NOT NULL CHECK(log_level IN ('INFO','WARN','ERROR')),
-			retention_days INTEGER NOT NULL CHECK(retention_days IN (7,30,90)),
-			debug_until INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, category TEXT NOT NULL,
 			kind TEXT NOT NULL, value TEXT NOT NULL DEFAULT '', code INTEGER NOT NULL DEFAULT 0,
@@ -63,6 +56,10 @@ func Open(dir string) (*Store, error) {
 			s.Close()
 			return nil, err
 		}
+	}
+	if err := s.migrateSettings(); err != nil {
+		s.Close()
+		return nil, err
 	}
 	if err := s.addColumnIfMissing("preferences", "last_seen", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		s.Close()

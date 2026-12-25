@@ -131,16 +131,18 @@ func (t *Telegram) SetCommands(ctx context.Context, adminID int64, adminLang, vi
 	if err := t.call(ctx, "setMyCommands", map[string]any{"scope": scope, "commands": visitorCommands(fallback)}, nil); err != nil {
 		return err
 	}
-	// A language-specific menu takes precedence over the fallback. Remove
-	// the old override when leaving automatic mode.
-	params := map[string]any{"scope": scope, "language_code": "zh"}
-	method := "deleteMyCommands"
-	if visitorLang == "auto" {
-		method = "setMyCommands"
-		params["commands"] = visitorCommands("zh_cn")
-	}
-	if err := t.call(ctx, method, params, nil); err != nil {
-		return err
+	// Telegram accepts only two-letter menu codes, so both Chinese scripts
+	// share the zh menu in Auto. Fixed languages must remove every override.
+	for _, code := range []string{"zh", "ru", "de"} {
+		params := map[string]any{"scope": scope, "language_code": code}
+		method := "deleteMyCommands"
+		if visitorLang == "auto" {
+			method = "setMyCommands"
+			params["commands"] = visitorCommands(i18n.Detect(code))
+		}
+		if err := t.call(ctx, method, params, nil); err != nil {
+			return err
+		}
 	}
 
 	labels := i18n.Get(adminLang).Commands

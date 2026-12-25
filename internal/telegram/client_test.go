@@ -120,6 +120,10 @@ func TestSetCommandsScopes(t *testing.T) {
 		{"zh_cn", "en", "en"},
 		{"en", "zh_cn", "zh_cn"},
 		{"zh_cn", "zh_cn_moe", "zh_cn_moe"},
+		{"zh_tw", "auto", "en"},
+		{"ru", "zh_tw", "zh_tw"},
+		{"de", "ru", "ru"},
+		{"zh_tw", "de", "de"},
 	} {
 		calls = nil
 		if err := api.SetCommands(t.Context(), 42, tc.admin, tc.visitor); err != nil {
@@ -129,10 +133,14 @@ func TestSetCommandsScopes(t *testing.T) {
 		want := []call{
 			{"/setMyCommands", visitors, "", visitorMenu(tc.fallback)},
 			{"/deleteMyCommands", visitors, "zh", nil},
+			{"/deleteMyCommands", visitors, "ru", nil},
+			{"/deleteMyCommands", visitors, "de", nil},
 			{"/setMyCommands", admin, "", []command{{"start", labels.AdminStart}, {"info", labels.Info}, {"help", labels.Help}}},
 		}
 		if tc.visitor == "auto" {
 			want[1] = call{"/setMyCommands", visitors, "zh", visitorMenu("zh_cn")}
+			want[2] = call{"/setMyCommands", visitors, "ru", visitorMenu("ru")}
+			want[3] = call{"/setMyCommands", visitors, "de", visitorMenu("de")}
 		}
 		if !reflect.DeepEqual(calls, want) {
 			t.Errorf("%+v: got %+v, want %+v", tc, calls, want)
