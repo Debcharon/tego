@@ -4,6 +4,11 @@ English | [简体中文](README_CN.md)
 
 tego forwards private Telegram messages to one admin. **Reply to a forwarded message** to send your answer back through the bot. Visitors cannot see the admin’s personal account. The admin can see each visitor’s display name and Telegram user ID.
 
+> [!IMPORTANT]
+> **Breaking change · `BOT_LANG` removed**
+>
+> The bot ignores `BOT_LANG` and does not import its previous value. Remove it from your environment or Compose file. Without saved panel settings, the admin language defaults to English and visitor language to Auto. To keep the previous language for everyone, send `/start` as the admin and select it for both **Admin language** and **Visitor language** under **Settings**.
+
 ## Start with Docker Compose
 
 1. Create a bot with [@BotFather](https://t.me/BotFather). Have the bot token and your own numeric Telegram user ID ready.
@@ -15,15 +20,14 @@ tego forwards private Telegram messages to one admin. **Reply to a forwarded mes
    cp .env.example .env
    ```
 
-3. Edit `.env` and replace the first two values.
+3. Edit `.env` and set both values.
 
    ```dotenv
    BOT_TOKEN=your_bot_token
    ADMIN_ID=123456789
-   BOT_LANG=en
    ```
 
-   `BOT_LANG` is optional. Choose `en` (default), `zh_cn`, or `zh_cn_moe`. Keep `.env` private and out of Git.
+   Keep `.env` private and out of Git.
 
 4. Run `docker compose up -d`. Run it again after changing the configuration.
 
@@ -46,7 +50,21 @@ Download the binary for your platform from [Releases](https://github.com/Debchar
 
 Admins can also **send a numeric user ID as a separate message** to find a user. Replying with a number sends it to the visitor.
 
-Open the user’s details to ban, unban, or revoke verification. Each action requires confirmation. The admin panel also lists banned and verified users and shows bot status. Use Settings to toggle reply confirmations.
+Open the user’s details to ban, unban, or revoke verification. Each action requires confirmation. The panel also lists banned and verified users.
+
+## Languages and logs
+
+Send `/start` as the admin. Changes in **Settings** take effect immediately and survive restarts.
+
+| Panel | What you can do |
+| --- | --- |
+| Settings | Toggle reply confirmations and choose separate languages for the admin and visitors. Both support English, Simplified Chinese and a playful Chinese variant. |
+| Settings → Log settings | Choose `INFO` (default), `WARN` or `ERROR` for service logs. `DEBUG` adds request timings for 30 minutes, then restores the previous level. Keep panel history for 7, 30 (default) or 90 days, or clear it after confirmation. |
+| Status | Refresh uptime and pending forwards. Browse admin actions and incidents, including retries and recoveries. Times are in UTC. |
+
+The admin defaults to English. Visitors default to **Auto**. Chinese Telegram locales receive Simplified Chinese, all others receive English. These choices apply to bot messages and command menus. The verification site has its own language settings.
+
+Service logs go to stderr. Use `docker compose logs -f app` to view them. Compose rotates up to three 10 MB files. Panel history is independent of the service log level. Clearing it leaves service logs intact. Neither log includes message bodies, display names or secrets. Only moderation entries in the panel include the affected user ID.
 
 ## Optional visitor verification
 
@@ -57,5 +75,9 @@ Visitors send `/start` to get a verification button. After the bot confirms veri
 ## Limits and data
 
 - Each visitor can send 20 messages or commands per minute. The bot drops any excess, so visitors must resend those messages later.
-- Run one instance per token. To back up or move the bot, stop it and copy `data/bot.db`. It stores preferences, bans, verification status, and message IDs. Message content stays out of the database.
+- Run one instance per token. To back up or move the bot, stop it and copy `data/bot.db`. It stores settings, panel history, visitor preferences, bans, verification status and message IDs. Message content stays out of the database.
 - The bot deletes forwarding records older than 180 days. You can no longer reply through those messages after cleanup.
+
+## Editing translations
+
+Bot messages and Telegram menu descriptions are compiled into the binary. Edit `en.go`, `zh_cn.go` or `zh_cn_moe.go` in [internal/i18n](internal/i18n). For a new message, add a field to the relevant group in [language.go](internal/i18n/language.go) and fill it in for all three languages. Run `go test ./...` to check for missing text and mismatched placeholders, then rebuild the bot.
