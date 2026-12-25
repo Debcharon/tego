@@ -30,7 +30,7 @@ func TestFloodLimitDropsExtraMessagesAndWarnsOnce(t *testing.T) {
 	if api.forwarded != floodLimit {
 		t.Fatalf("forwarded %d messages, want %d", api.forwarded, floodLimit)
 	}
-	if got := countText(api, 2, b.text("rate_limited")); got != 1 {
+	if got := countText(api, 2, b.userLang(2).Visitor.RateLimited); got != 1 {
 		t.Fatalf("rate limit notices = %d, want 1", got)
 	}
 	// Another visitor keeps a separate allowance.
@@ -70,7 +70,7 @@ func TestFloodLimitDoesNotCountRetriedUpdate(t *testing.T) {
 	if api.forwarded != floodLimit {
 		t.Fatalf("forwarded %d messages, want %d", api.forwarded, floodLimit)
 	}
-	if got := countText(api, 2, b.text("rate_limited")); got != 0 {
+	if got := countText(api, 2, b.userLang(2).Visitor.RateLimited); got != 0 {
 		t.Fatal("retried update was rate limited")
 	}
 }
@@ -100,7 +100,7 @@ func TestBlockedAlertHasCooldown(t *testing.T) {
 	if err := b.handleUpdate(ctx, panelUpdate(3, 1, "do:ban:2")); err != nil {
 		t.Fatal(err)
 	}
-	alert := b.text("be_blocked_alert")
+	alert := b.userLang(2).Visitor.Banned
 	before := countText(api, 2, alert) // the ban itself notifies the visitor
 	for i := int64(0); i < floodLimit+5; i++ {
 		if err := b.handle(ctx, privateMessage(2, 10+i, "spam"), 0); err != nil {
@@ -110,7 +110,7 @@ func TestBlockedAlertHasCooldown(t *testing.T) {
 	if got := countText(api, 2, alert) - before; got != 1 {
 		t.Fatalf("ban notices = %d, want 1", got)
 	}
-	if got := countText(api, 2, b.text("rate_limited")); got != 0 {
+	if got := countText(api, 2, b.userLang(2).Visitor.RateLimited); got != 0 {
 		t.Fatal("banned visitor received a rate limit notice")
 	}
 	now = now.Add(blockedNoticeCooldown)
@@ -128,7 +128,7 @@ func TestBlockedAlertHasCooldown(t *testing.T) {
 func TestBlockedAlertFailureDoesNotStallUpdates(t *testing.T) {
 	b, api := testBot(t)
 	ctx := context.Background()
-	if err := b.store.InitUser(2, "User"); err != nil {
+	if err := b.store.InitUser(2, "User", "en"); err != nil {
 		t.Fatal(err)
 	}
 	p := b.store.Preference(2)

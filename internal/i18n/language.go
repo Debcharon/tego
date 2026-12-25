@@ -1,42 +1,165 @@
+// Package i18n contains the bot's built-in translations.
 package i18n
 
-import (
-	"embed"
-	"encoding/json"
-	"fmt"
-	"strings"
-)
+import "strings"
 
-//go:embed lang/*.json
-var languages embed.FS
+type Language struct {
+	Code         string
+	Name         string
+	Common       Common
+	Commands     Commands
+	Admin        Admin
+	Visitor      Visitor
+	Verification Verification
+	Settings     Settings
+	Logs         Logs
+}
 
-func Load(name string) (map[string]string, error) {
-	if name != "en" && name != "zh_cn" && name != "zh_cn_moe" {
-		return nil, fmt.Errorf("unsupported language %q", name)
+type Common struct {
+	NotificationOn  string
+	NotificationOff string
+	UnknownCommand  string
+	NotAdmin        string
+	Back            string
+	Yes             string
+	No              string
+	Confirm         string
+	Cancel          string
+	Refresh         string
+}
+
+type Commands struct {
+	AdminStart   string
+	VisitorStart string
+	Info         string
+	Notification string
+	Help         string
+}
+
+type Admin struct {
+	Help             string
+	ReplyRequired    string
+	SenderNotFound   string
+	UnsupportedReply string
+	ReplySent        string
+	BlockedByUser    string
+	UserNotFound     string
+	VerificationOn   string
+	VerificationOff  string
+	Home             string
+	Users            string
+	Bans             string
+	Verified         string
+	Status           string
+	StatusDetail     string
+	Empty            string
+	Invalid          string
+	UserDetail       string
+	Ban              string
+	Unban            string
+	Unverify         string
+	ConfirmAction    string
+	ListSummary      string
+	ListLegend       string
+	LastSeenUnknown  string
+	Search           string
+	SearchHint       string
+}
+
+type Visitor struct {
+	Start         string
+	Help          string
+	Forwarded     string
+	Banned        string
+	Unbanned      string
+	RateLimited   string
+	ForwardFailed string
+}
+
+type Verification struct {
+	Required string
+	Button   string
+	Success  string
+	Failed   string
+}
+
+type Settings struct {
+	Title              string
+	ToggleNotification string
+	Automatic          string
+	AdminLanguage      string
+	VisitorLanguage    string
+	Detail             string
+	MenusPending       string
+}
+
+type Logs struct {
+	Settings           string
+	Detail             string
+	DebugUntil         string
+	Days               string
+	DebugButton        string
+	Clear              string
+	Cleared            string
+	ClearConfirm       string
+	Actions            string
+	Incidents          string
+	NoEvents           string
+	Throttled          string
+	RetrySeconds       string
+	UnknownEvent       string
+	ActionAdmin        string
+	ActionVisitor      string
+	ActionLevel        string
+	ActionRetention    string
+	ActionBan          string
+	ActionUnban        string
+	ActionUnverify     string
+	PollFailed         string
+	PollResumed        string
+	MenusFailed        string
+	MenusSynced        string
+	RetryDelayed       string
+	RetryResumed       string
+	ForwardQueued      string
+	ForwardRetried     string
+	UpdateFailed       string
+	UpdateRetried      string
+	ReplyFailed        string
+	Rejected           string
+	NoticeFailed       string
+	ConfirmationFailed string
+	DatabaseFailed     string
+	Backlog            string
+	BacklogCleared     string
+}
+
+var catalog = [...]*Language{&english, &chinese, &chineseMoe}
+
+// Codes returns the languages in their display order in the settings panel.
+func Codes() []string {
+	codes := make([]string, len(catalog))
+	for i, l := range catalog {
+		codes[i] = l.Code
 	}
-	data, err := languages.ReadFile("lang/" + name + ".json")
-	if err != nil {
-		return nil, err
-	}
-	var lang map[string]string
-	if err := json.Unmarshal(data, &lang); err != nil {
-		return nil, err
-	}
-	for _, key := range strings.Fields(`
- start notification_on notification_off message_received_notification reply_to_no_message
- reply_to_message_no_data reply_type_not_supported reply_message_sent blocked_alert
- be_blocked_alert nonexistent_command not_an_admin
- user_not_found be_unbanned verification_required verification_button verification_success
- verification_failed help_user help_admin status_verification_on
- status_verification_off panel_home panel_users panel_bans
- panel_verified panel_status panel_settings panel_back panel_empty panel_invalid panel_status_detail
- panel_toggle_notification panel_yes panel_no panel_user_detail panel_ban panel_unban
- panel_unverify panel_confirm panel_confirm_yes panel_cancel panel_list_summary panel_list_legend
- rate_limited last_seen_unknown panel_search search_hint forward_failed
- `) {
-		if lang[key] == "" {
-			return nil, fmt.Errorf("language %s missing %s", name, key)
+	return codes
+}
+
+// Get returns a shared, read-only translation. Missing or unknown locales
+// (including visitors from older databases) fall back to English.
+func Get(code string) *Language {
+	for _, l := range catalog {
+		if l.Code == code {
+			return l
 		}
 	}
-	return lang, nil
+	return &english
+}
+
+func Detect(code string) string {
+	base, _, _ := strings.Cut(strings.ReplaceAll(code, "_", "-"), "-")
+	if strings.EqualFold(base, "zh") {
+		return "zh_cn"
+	}
+	return "en"
 }

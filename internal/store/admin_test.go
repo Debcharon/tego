@@ -66,7 +66,7 @@ func TestUserListsAndRevokeVerification(t *testing.T) {
 	}
 	defer s.Close()
 	for i := int64(1); i <= 10; i++ {
-		if err := s.InitUser(i, "User"); err != nil {
+		if err := s.InitUser(i, "User", "en"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,6 +102,9 @@ func TestUserListsAndRevokeVerification(t *testing.T) {
 	if revoked, err := s.RevokeVerification(100, 2); err != nil || !revoked {
 		t.Fatalf("revoke: %v %v", revoked, err)
 	}
+	if rows, _, err := s.Events("actions", 0); err != nil || len(rows) != 1 || rows[0].Kind != "unverify" || rows[0].Value != "2" {
+		t.Fatal(rows, err)
+	}
 	if yes, err := s.IsVerified(2); err != nil || yes {
 		t.Fatalf("still verified: %v %v", yes, err)
 	}
@@ -122,7 +125,7 @@ func TestActivityAndPendingRevocation(t *testing.T) {
 	if err := s.SetPreference(2, Preference{Name: "Old", Notification: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.InitUser(2, "New"); err != nil {
+	if err := s.InitUser(2, "New", "en"); err != nil {
 		t.Fatal(err)
 	}
 	u, found, err := s.User(2)

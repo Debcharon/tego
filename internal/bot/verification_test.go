@@ -83,7 +83,7 @@ func TestUnverifiedVisitorCommands(t *testing.T) {
 	}
 	// The old status command prompts verification, /start forces a fresh
 	// prompt, and the next command is subject to the prompt cooldown.
-	if len(api.sent) != 3 || countText(api, 2, b.text("verification_required")) != 2 || b.store.Preference(2).Notification {
+	if len(api.sent) != 3 || countText(api, 2, b.userLang(2).Verification.Required) != 2 || b.store.Preference(2).Notification {
 		t.Fatalf("unexpected verification prompts or settings: %+v", api.sent)
 	}
 	if api.forwarded != 0 {

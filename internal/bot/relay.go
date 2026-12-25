@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -14,35 +14,38 @@ import (
 
 func (b *Bot) notify(ctx context.Context, chatID int64, text string) {
 	if err := b.api.Send(ctx, chatID, text, 0); err != nil {
-		log.Printf("optional notification to %d failed: %v", chatID, err)
+		b.failure("notice", err, 0)
 	}
 }
 
 func (b *Bot) message(ctx context.Context, m *telegram.Message, updateID int64) error {
 	admin := b.adminID
 	if m.From.ID == admin {
+		lang := b.adminLang()
 		if m.ReplyToMessage == nil {
 			// A numeric reply is always a message to the visitor. Only standalone IDs search.
 			if id := parseUserID(strings.TrimSpace(m.Text)); m.Chat.ID == admin && id > 0 {
 				return b.panel(ctx, fmt.Sprintf("user:%d", id), 0)
 			}
-			return b.say(ctx, admin, "reply_to_no_message")
+			return b.say(ctx, admin, lang.Admin.ReplyRequired)
 		}
 		sender, ok, err := b.store.Sender(m.ReplyToMessage.MessageID)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return b.say(ctx, admin, "reply_to_message_no_data")
+			return b.say(ctx, admin, lang.Admin.SenderNotFound)
 		}
 		if err := b.api.Copy(ctx, sender, m.Chat.ID, m.MessageID); err != nil {
 			var apiErr *telegram.APIError
 			if errors.As(err, &apiErr) && apiErr.Code == 400 {
-				b.notify(ctx, admin, b.text("reply_type_not_supported"))
+				b.failure("copy", err, 0)
+				b.notify(ctx, admin, lang.Admin.UnsupportedReply)
 				return nil
 			}
 			if errors.As(err, &apiErr) && apiErr.Code == 403 {
-				b.notify(ctx, admin, b.text("blocked_alert"))
+				b.failure("copy", err, 0)
+				b.notify(ctx, admin, lang.Admin.BlockedByUser)
 				return nil
 			}
 			return err
@@ -52,7 +55,7 @@ func (b *Bot) message(ctx context.Context, m *telegram.Message, updateID int64) 
 		}
 		if b.store.Preference(admin).Notification {
 			p := b.store.Preference(sender)
-			b.notify(ctx, admin, fmt.Sprintf(b.text("reply_message_sent"), p.Name, sender))
+			b.notify(ctx, admin, fmt.Sprintf(lang.Admin.ReplySent, p.Name, sender))
 		}
 		return nil
 	}
@@ -80,8 +83,8 @@ func (b *Bot) forward(ctx context.Context, f store.PendingForward, queued bool) 
 					return err
 				}
 			}
-			log.Printf("update %d could not be forwarded: %v", f.UpdateID, err)
-			b.notify(ctx, f.ChatID, b.text("forward_failed"))
+			b.failure("rejected", err, 0)
+			b.notify(ctx, f.ChatID, b.userLang(f.SenderID).Visitor.ForwardFailed)
 			return nil
 		}
 		var apiErr *telegram.APIError
@@ -94,17 +97,18 @@ func (b *Bot) forward(ctx context.Context, f store.PendingForward, queued bool) 
 		delay := min(time.Second<<min(f.Attempts, 5), 30*time.Second)
 		f.Attempts++
 		f.DueMS = b.clock().Add(delay).UnixMilli()
-		log.Printf("forward %d failed (attempt %d, retry in %s): %v", f.UpdateID, f.Attempts, delay, err)
-		if f.Attempts == 5 {
-			log.Printf("WARNING: repeated failure forwarding update %d", f.UpdateID)
-		}
+		b.failure("forward", err, delay)
+		slog.Debug("Forward queued", "attempt", f.Attempts, "retry", delay)
 		return b.store.Enqueue(f)
 	}
 	if err := b.store.Link(f.UpdateID, forwarded.MessageID, f.SenderID); err != nil {
 		return err
 	}
+	if f.Attempts > 0 {
+		b.recovered("forward")
+	}
 	if b.store.Preference(f.SenderID).Notification {
-		b.notify(ctx, f.ChatID, b.text("message_received_notification"))
+		b.notify(ctx, f.ChatID, b.userLang(f.SenderID).Visitor.Forwarded)
 	}
 	return nil
 }
@@ -112,9 +116,14 @@ func (b *Bot) forward(ctx context.Context, f store.PendingForward, queued bool) 
 // Retry at most one message before polling, so a backlog cannot starve incoming updates.
 func (b *Bot) retryForward(ctx context.Context) (int, error) {
 	f, ok, err := b.store.NextForward()
-	if !ok || err != nil {
+	if err != nil {
 		return 60, err
 	}
+	if !ok {
+		b.recovered("backlog")
+		return 60, nil
+	}
+	b.checkBacklog()
 	if remaining := f.DueMS - b.clock().UnixMilli(); remaining > 0 {
 		return int(min(60, (remaining+999)/1000)), nil
 	}
@@ -127,7 +136,7 @@ func (b *Bot) retryForward(ctx context.Context) (int, error) {
 			if err := b.store.DropForward(f.UpdateID); err != nil {
 				return 0, err
 			}
-			b.notify(ctx, f.ChatID, b.text("verification_failed"))
+			b.notify(ctx, f.ChatID, b.userLang(f.SenderID).Verification.Failed)
 			return 0, nil
 		}
 	}

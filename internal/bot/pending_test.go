@@ -28,7 +28,7 @@ func TestForwardQueueDoesNotBlockOtherVisitors(t *testing.T) {
 				{UpdateID: 102, Message: privateMessage(3, 13, "/start")},
 			}, nil
 		case 2:
-			if timeout != 1 || offset != 103 || countText(api, 3, b.text("start")) != 1 || len(api.forwardIDs) != 1 {
+			if timeout != 1 || offset != 103 || countText(api, 3, b.userLang(2).Visitor.Start) != 1 || len(api.forwardIDs) != 1 {
 				t.Fatal("blocked or reordered", offset, api.sent, api.forwardIDs)
 			}
 			now = now.Add(time.Second)
@@ -124,7 +124,7 @@ func TestPendingCancellation(t *testing.T) {
 		if action == "refused" {
 			api.forwardErr = &telegram.APIError{Code: 403}
 			now = now.Add(time.Second)
-			if _, err := b.retryForward(t.Context()); err != nil || countText(api, 2, b.text("forward_failed")) != 1 {
+			if _, err := b.retryForward(t.Context()); err != nil || countText(api, 2, b.userLang(2).Visitor.ForwardFailed) != 1 {
 				t.Fatal(action, err)
 			}
 		} else if err := b.handleUpdate(t.Context(), panelUpdate(2, 1, "do:"+action+":2")); err != nil {

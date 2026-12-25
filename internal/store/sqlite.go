@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 type Preference struct {
+	Locale       string `json:"locale"`
 	Notification bool   `json:"notification"`
 	Blocked      bool   `json:"blocked"`
 	Name         string `json:"name"`
@@ -36,6 +38,18 @@ func Open(dir string) (*Store, error) {
 	s.db.SetMaxOpenConns(1)
 	for _, statement := range []string{
 		`PRAGMA busy_timeout=5000`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY CHECK(id=1),
+			admin_lang TEXT NOT NULL CHECK(admin_lang IN ('en','zh_cn','zh_cn_moe')),
+			visitor_lang TEXT NOT NULL CHECK(visitor_lang IN ('auto','en','zh_cn','zh_cn_moe')),
+			log_level TEXT NOT NULL CHECK(log_level IN ('INFO','WARN','ERROR')),
+			retention_days INTEGER NOT NULL CHECK(retention_days IN (7,30,90)),
+			debug_until INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS events (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, category TEXT NOT NULL,
+			kind TEXT NOT NULL, value TEXT NOT NULL DEFAULT '', code INTEGER NOT NULL DEFAULT 0,
+			retry_after INTEGER NOT NULL DEFAULT 0, count INTEGER NOT NULL DEFAULT 1)`,
+		`CREATE INDEX IF NOT EXISTS events_recent ON events(category,created_at DESC,id DESC)`,
 		`CREATE TABLE IF NOT EXISTS preferences (user_id INTEGER PRIMARY KEY, name TEXT NOT NULL, notification INTEGER NOT NULL, blocked INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS messages (admin_message_id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
@@ -51,6 +65,10 @@ func Open(dir string) (*Store, error) {
 		}
 	}
 	if err := s.addColumnIfMissing("preferences", "last_seen", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err := s.addColumnIfMissing("preferences", "locale", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -97,14 +115,14 @@ func (s *Store) addColumnIfMissing(table, column, definition string) error {
 }
 
 func (s *Store) loadData() error {
-	rows, err := s.db.Query(`SELECT user_id,name,notification,blocked FROM preferences`)
+	rows, err := s.db.Query(`SELECT user_id,name,notification,blocked,locale FROM preferences`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id int64
 		var p Preference
-		if err := rows.Scan(&id, &p.Name, &p.Notification, &p.Blocked); err != nil {
+		if err := rows.Scan(&id, &p.Name, &p.Notification, &p.Blocked, &p.Locale); err != nil {
 			rows.Close()
 			return err
 		}
@@ -122,13 +140,13 @@ func (s *Store) loadData() error {
 	return nil
 }
 
-func (s *Store) InitUser(id int64, name string) error {
-	_, err := s.db.Exec(`INSERT INTO preferences(user_id,name,notification,blocked,last_seen)
-  VALUES(?,?,0,0,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen
-  WHERE name<>excluded.name OR last_seen<>excluded.last_seen`, id, name, time.Now().Unix())
+func (s *Store) InitUser(id int64, name, locale string) error {
+	_, err := s.db.Exec(`INSERT INTO preferences(user_id,name,notification,blocked,last_seen,locale)
+  VALUES(?,?,0,0,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen,locale=excluded.locale
+  WHERE name<>excluded.name OR last_seen<>excluded.last_seen OR locale<>excluded.locale`, id, name, time.Now().Unix(), locale)
 	if err == nil {
 		p := s.preferences[id]
-		p.Name = name
+		p.Name, p.Locale = name, locale
 		s.preferences[id] = p
 	}
 	return err
@@ -136,7 +154,7 @@ func (s *Store) InitUser(id int64, name string) error {
 
 func (s *Store) Preference(id int64) Preference { return s.preferences[id] }
 func (s *Store) SetPreference(id int64, p Preference) error {
-	return s.SetPreferenceForUpdate(0, id, p)
+	return s.SetPreferenceForUpdate(0, id, p, "")
 }
 func (s *Store) Delivered(updateID int64) (bool, error) {
 	if updateID <= 0 {
@@ -180,13 +198,13 @@ func (s *Store) Link(updateID, messageID, senderID int64) error {
 	return tx.Commit()
 }
 
-func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference) error {
+func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference, action string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO preferences (user_id,name,notification,blocked) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,notification=excluded.notification,blocked=excluded.blocked`, id, p.Name, p.Notification, p.Blocked); err != nil {
+	if _, err = tx.Exec(`INSERT INTO preferences (user_id,name,notification,blocked,locale) VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,notification=excluded.notification,blocked=excluded.blocked,locale=excluded.locale`, id, p.Name, p.Notification, p.Blocked, p.Locale); err != nil {
 		return err
 	}
 	if p.Blocked {
@@ -194,12 +212,16 @@ func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference) error {
 			return err
 		}
 	}
-	if updateID > 0 {
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {
+	if action != "" {
+		value := strconv.FormatInt(id, 10)
+		if action == "notification" {
+			value = strconv.FormatBool(p.Notification)
+		}
+		if err := recordAction(tx, action, value, time.Now()); err != nil {
 			return err
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = commitUpdate(tx, updateID); err != nil {
 		return err
 	}
 	s.preferences[id] = p

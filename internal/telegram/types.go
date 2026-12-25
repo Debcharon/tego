@@ -7,10 +7,11 @@ import (
 )
 
 type User struct {
-	ID        int64  `json:"id"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Username  string `json:"username"`
+	LanguageCode string `json:"language_code"`
+	ID           int64  `json:"id"`
+	FirstName    string `json:"first_name"`
+	LastName     string `json:"last_name"`
+	Username     string `json:"username"`
 }
 
 func (u User) FullName() string { return strings.TrimSpace(u.FirstName + " " + u.LastName) }

@@ -12,13 +12,10 @@ import (
 )
 
 func TestVisitorDisclosure(t *testing.T) {
-	for _, lang := range []string{"en", "zh_cn", "zh_cn_moe"} {
-		l, err := i18n.Load(lang)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range []string{"help_user", "start", "verification_required"} {
-			if !strings.Contains(l[k], "ID") || strings.Contains(l[k], "匿名") || strings.Contains(l[k], "anonymously") {
+	for _, lang := range i18n.Codes() {
+		l := i18n.Get(lang)
+		for k, text := range map[string]string{"help": l.Visitor.Help, "start": l.Visitor.Start, "verification": l.Verification.Required} {
+			if !strings.Contains(text, "ID") || strings.Contains(text, "匿名") || strings.Contains(text, "anonymously") {
 				t.Errorf("%s/%s missing disclosure", lang, k)
 			}
 		}
@@ -50,7 +47,7 @@ func TestBlockedBeforeDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if api.forwarded != 0 || len(api.sent) != 1 || api.sent[0].text != b.text("be_blocked_alert") || b.store.Preference(2) != p {
+		if api.forwarded != 0 || len(api.sent) != 1 || api.sent[0].text != b.userLang(2).Visitor.Banned || b.store.Preference(2) != p {
 			t.Errorf("verification=%v blocked user dispatched: %+v", enabled, api.sent)
 		}
 	}
@@ -64,7 +61,7 @@ func TestForwardRefused(t *testing.T) {
 		if err := b.handle(context.Background(), privateMessage(2, 1, "hello"), 1); err != nil {
 			t.Error(err)
 		}
-		if len(api.sent) != 1 || api.sent[0].chatID != 2 || api.sent[0].text == "" || api.sent[0].text != b.text("forward_failed") {
+		if len(api.sent) != 1 || api.sent[0].chatID != 2 || api.sent[0].text == "" || api.sent[0].text != b.userLang(2).Visitor.ForwardFailed {
 			t.Errorf("no failure notice for %d", code)
 		}
 	}
