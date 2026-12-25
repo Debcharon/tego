@@ -1,12 +1,17 @@
 package telegram
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/Debcharon/tego/internal/i18n"
 )
 
 func TestRetryAfterIsParsed(t *testing.T) {
@@ -81,43 +86,56 @@ func TestTelegramForwardAndCopy(t *testing.T) {
 }
 
 func TestSetCommandsScopes(t *testing.T) {
-	var calls []map[string]any
+	type scope struct {
+		Type   string
+		ChatID int64 `json:"chat_id"`
+	}
+	type call struct {
+		Method   string `json:"-"`
+		Scope    scope
+		Language string `json:"language_code"`
+		Commands []command
+	}
+	var calls []call
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/setMyCommands" {
-			t.Errorf("unexpected path %s", r.URL.Path)
-		}
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		c := call{Method: r.URL.Path}
+		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
 			t.Error(err)
 		}
-		calls = append(calls, body)
+		calls = append(calls, c)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte("{\"ok\":true,\"result\":true}"))
 	}))
 	defer server.Close()
 	api := New("test")
 	api.baseURL = server.URL + "/"
-	for _, language := range []string{"en", "zh_cn", "zh_cn_moe"} {
+	visitors := scope{Type: "all_private_chats"}
+	admin := scope{Type: "chat", ChatID: 42}
+	visitorMenu := func(code string) []command {
+		lang := i18n.Get(code).Commands
+		return []command{{"start", lang.VisitorStart}, {"notification", lang.Notification}, {"help", lang.Help}}
+	}
+	for _, tc := range []struct{ admin, visitor, fallback string }{
+		{"zh_cn_moe", "auto", "en"},
+		{"zh_cn", "en", "en"},
+		{"en", "zh_cn", "zh_cn"},
+		{"zh_cn", "zh_cn_moe", "zh_cn_moe"},
+	} {
 		calls = nil
-		if err := api.SetCommands(context.Background(), 42, language); err != nil {
+		if err := api.SetCommands(t.Context(), 42, tc.admin, tc.visitor); err != nil {
 			t.Fatal(err)
 		}
-		if len(calls) != 2 {
-			t.Fatalf("%s: got %d calls", language, len(calls))
+		labels := i18n.Get(tc.admin).Commands
+		want := []call{
+			{"/setMyCommands", visitors, "", visitorMenu(tc.fallback)},
+			{"/deleteMyCommands", visitors, "zh", nil},
+			{"/setMyCommands", admin, "", []command{{"start", labels.AdminStart}, {"info", labels.Info}, {"help", labels.Help}}},
 		}
-		visitorScope := calls[0]["scope"].(map[string]any)
-		adminScope := calls[1]["scope"].(map[string]any)
-		if visitorScope["type"] != "all_private_chats" || adminScope["type"] != "chat" || adminScope["chat_id"] != float64(42) {
-			t.Fatalf("%s: bad scopes: %+v", language, calls)
+		if tc.visitor == "auto" {
+			want[1] = call{"/setMyCommands", visitors, "zh", visitorMenu("zh_cn")}
 		}
-		for index, expected := range [][]string{{"start", "notification", "help"}, {"start", "info", "help"}} {
-			var actual []string
-			for _, raw := range calls[index]["commands"].([]any) {
-				actual = append(actual, raw.(map[string]any)["command"].(string))
-			}
-			if !reflect.DeepEqual(actual, expected) {
-				t.Errorf("%s: menu %d: got %v, want %v", language, index, actual, expected)
-			}
+		if !reflect.DeepEqual(calls, want) {
+			t.Errorf("%+v: got %+v, want %+v", tc, calls, want)
 		}
 	}
 }
@@ -150,5 +168,25 @@ func TestPanelReplyAndGatewayError(t *testing.T) {
 	_, err := api.Forward(t.Context(), 1, 2, 3)
 	if e, ok := err.(*APIError); !ok || e.Code != 503 {
 		t.Fatal(err)
+	}
+}
+
+func TestDebugLogOnlyContainsRequestMetadata(t *testing.T) {
+	var output bytes.Buffer
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "private-response", 503)
+	}))
+	defer server.Close()
+	api := New("test")
+	api.baseURL = server.URL + "/private-token/"
+	if err := api.Send(t.Context(), 987654321, "private-body", 0); err == nil {
+		t.Fatal("expected failure")
+	}
+	got := output.String()
+	if strings.Contains(got, "private-") || strings.Contains(got, "987654321") || !strings.Contains(got, "method=sendMessage") || !strings.Contains(got, "duration=") {
+		t.Fatal(got)
 	}
 }

@@ -18,7 +18,15 @@ type sentMessage struct {
 	text    string
 	replyID int64
 }
+
+func (f *fakeAPI) SetCommands(_ context.Context, _ int64, admin, visitor string) error {
+	f.menus = append(f.menus, [2]string{admin, visitor})
+	return f.menuErr
+}
+
 type fakeAPI struct {
+	menus        [][2]string
+	menuErr      error
 	sent         []sentMessage
 	panelText    string
 	panelReplyID int64
@@ -66,12 +74,12 @@ func testBot(t *testing.T) (*Bot, *fakeAPI) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	l, err := i18n.Load("en")
+	f := &fakeAPI{}
+	b, err := New(s, f, "testbot", 1, nil, "vTest")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeAPI{}
-	return &Bot{adminID: 1, store: s, api: f, lang: l, username: "testbot"}, f
+	return b, f
 }
 
 func privateMessage(id, messageID int64, text string) *telegram.Message {
@@ -101,7 +109,7 @@ func TestRelayReplyAndBan(t *testing.T) {
 	if err := b.handleUpdate(ctx, panelUpdate(12, 1, "do:ban:2")); err != nil {
 		t.Fatal(err)
 	}
-	if !b.store.Preference(2).Blocked || countText(api, 2, b.text("be_blocked_alert")) != 1 {
+	if !b.store.Preference(2).Blocked || countText(api, 2, b.userLang(2).Visitor.Banned) != 1 {
 		t.Fatal("sender not banned")
 	}
 	if err := b.handle(ctx, privateMessage(2, 13, "again"), 0); err != nil {
@@ -113,7 +121,7 @@ func TestRelayReplyAndBan(t *testing.T) {
 	if err := b.handleUpdate(ctx, panelUpdate(14, 1, "do:unban:2")); err != nil {
 		t.Fatal(err)
 	}
-	if b.store.Preference(2).Blocked || countText(api, 2, b.text("be_unbanned")) != 1 {
+	if b.store.Preference(2).Blocked || countText(api, 2, b.userLang(2).Visitor.Unbanned) != 1 {
 		t.Fatal("sender not unbanned")
 	}
 	reloaded, err := store.Open(b.store.Directory())
@@ -184,7 +192,10 @@ func TestDeliverySurvivesNotificationFailureAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reloaded.Close()
-	again := &Bot{adminID: 1, store: reloaded, api: api, lang: b.lang, username: b.username}
+	again, err := New(reloaded, api, b.username, 1, nil, b.version)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := again.handle(ctx, message, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +279,7 @@ func (f *fakeAPI) AnswerCallback(_ context.Context, _ string, _ string, _ bool) 
 
 func TestRemovedCommandsAreNotRelayedOrExecuted(t *testing.T) {
 	b, api := testBot(t)
-	if err := b.store.InitUser(2, "User"); err != nil {
+	if err := b.store.InitUser(2, "User", "en"); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.store.Link(0, 77, 2); err != nil {
@@ -283,7 +294,7 @@ func TestRemovedCommandsAreNotRelayedOrExecuted(t *testing.T) {
 			if err := b.handle(t.Context(), m, 0); err != nil {
 				t.Fatal(err)
 			}
-			if len(api.sent) != 1 || api.sent[0].chatID != id || api.sent[0].text != b.text("nonexistent_command") {
+			if len(api.sent) != 1 || api.sent[0].chatID != id || api.sent[0].text != b.userLang(id).Common.UnknownCommand {
 				t.Fatalf("%s from %d: unexpected response %+v", cmd, id, api.sent)
 			}
 			if api.copied != 0 || api.forwarded != 0 || api.panelText != "" || b.store.Preference(2).Blocked {
@@ -299,18 +310,18 @@ func TestRoleSpecificCommands(t *testing.T) {
 		id        int64
 		cmd, want string
 	}{
-		{1, "/notification", "nonexistent_command"},
-		{2, "/info", "not_an_admin"},
-		{1, "/info", "reply_to_no_message"},
-		{2, "/start@TestBot payload", "start"},
-		{2, "/notification", "notification_on"},
-		{2, "/notification", "notification_off"},
+		{1, "/notification", b.userLang(1).Common.UnknownCommand},
+		{2, "/info", b.userLang(2).Common.NotAdmin},
+		{1, "/info", b.userLang(1).Admin.ReplyRequired},
+		{2, "/start@TestBot payload", b.userLang(2).Visitor.Start},
+		{2, "/notification", b.userLang(2).Common.NotificationOn},
+		{2, "/notification", b.userLang(2).Common.NotificationOff},
 	} {
 		api.sent = nil
 		if err := b.handle(t.Context(), privateMessage(tc.id, 1, tc.cmd), 0); err != nil {
 			t.Fatal(err)
 		}
-		if len(api.sent) != 1 || api.sent[0].text != b.text(tc.want) || api.panelText != "" {
+		if len(api.sent) != 1 || api.sent[0].text != tc.want || api.panelText != "" {
 			t.Fatalf("%s from %d: got %+v, want %s", tc.cmd, tc.id, api.sent, tc.want)
 		}
 	}
@@ -321,13 +332,9 @@ func TestRoleSpecificCommands(t *testing.T) {
 
 func TestHelpListsCommandsForEachRole(t *testing.T) {
 	command := regexp.MustCompile(`(?m)^/[a-z]+`)
-	for _, locale := range []string{"en", "zh_cn", "zh_cn_moe"} {
+	for _, locale := range i18n.Codes() {
 		b, api := testBot(t)
-		lang, err := i18n.Load(locale)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b.lang = lang
+		b.settings.AdminLang, b.settings.VisitorLang = locale, locale
 		for _, tc := range []struct {
 			id   int64
 			want []string

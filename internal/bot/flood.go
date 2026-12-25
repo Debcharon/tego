@@ -94,18 +94,18 @@ func (b *Bot) clock() time.Time {
 
 // limitVisitor drops updates beyond a visitor's allowance. Banned visitors are
 // dropped silently; their ban notice has its own cooldown.
-func (b *Bot) limitVisitor(ctx context.Context, userID, chatID, updateID int64) bool {
+func (b *Bot) limitVisitor(ctx context.Context, userID, chatID, updateID int64, locale string) bool {
 	allowed, warn := b.flood.allow(userID, updateID, b.clock())
 	if !allowed && warn && !b.store.Preference(userID).Blocked {
-		b.notify(ctx, chatID, b.text("rate_limited"))
+		b.notify(ctx, chatID, b.visitorLang(locale).Visitor.RateLimited)
 	}
 	return allowed
 }
 
 // blockedAlert tells a banned visitor about the ban at most once per cooldown.
 // A failed notice is only logged so it cannot stall the update loop.
-func (b *Bot) blockedAlert(ctx context.Context, userID, chatID int64) {
+func (b *Bot) blockedAlert(ctx context.Context, userID, chatID int64, locale string) {
 	if b.flood.blockedNotice(userID, b.clock()) {
-		b.notify(ctx, chatID, b.text("be_blocked_alert"))
+		b.notify(ctx, chatID, b.visitorLang(locale).Visitor.Banned)
 	}
 }

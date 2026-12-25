@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/Debcharon/tego/internal/telegram"
@@ -15,6 +15,9 @@ type updateSource interface {
 }
 
 func (b *Bot) Run(ctx context.Context, client updateSource) error {
+	b.syncMenus(ctx)
+	slog.Info("Bot started", "version", b.version, "verification", b.verify != nil)
+	defer slog.Info("Bot stopped")
 	return b.run(ctx, client, func(delay time.Duration) {
 		select {
 		case <-ctx.Done():
@@ -29,15 +32,20 @@ func (b *Bot) run(ctx context.Context, client updateSource, wait func(time.Durat
 	var attempts int
 	nextCleanup := time.Time{}
 	for ctx.Err() == nil {
-		if !time.Now().Before(nextCleanup) {
-			challenges, messages, err := b.store.Cleanup(time.Now())
+		now := b.clock()
+		if !b.menuRetry.IsZero() && !now.Before(b.menuRetry) {
+			b.syncMenus(ctx)
+		}
+		if !now.Before(nextCleanup) {
+			challenges, messages, err := b.store.Cleanup(now)
 			if err != nil {
+				b.failure("database", err, 0)
 				return fmt.Errorf("clean database: %w", err)
 			}
 			if challenges+messages > 0 {
-				log.Printf("cleaned %d expired challenges and %d old message mappings", challenges, messages)
+				slog.Info("Database cleanup", "challenges", challenges, "mappings", messages)
 			}
-			nextCleanup = time.Now().Add(24 * time.Hour)
+			nextCleanup = now.Add(24 * time.Hour)
 		}
 		timeout, err := b.retryForward(ctx)
 		if err != nil {
@@ -46,27 +54,38 @@ func (b *Bot) run(ctx context.Context, client updateSource, wait func(time.Durat
 			}
 			var apiErr *telegram.APIError
 			if errors.As(err, &apiErr) && apiErr.Code == 429 {
+				b.failure("throttle", err, time.Second)
 				wait(retryDelay(err, time.Second))
 				continue
 			}
+			b.failure("database", err, 0)
 			return fmt.Errorf("retry forward: %w", err)
+		}
+		b.recovered("throttle")
+		if !b.menuRetry.IsZero() {
+			remaining := b.menuRetry.Sub(b.clock())
+			timeout = min(timeout, max(0, int((remaining+time.Second-1)/time.Second)))
 		}
 		updates, err := client.GetUpdates(ctx, b.store.Offset, timeout)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
 			}
-			log.Printf("poll failed: %v", err)
+			b.failure("poll", err, pollDelay)
 			wait(retryDelay(err, pollDelay))
 			pollDelay = min(pollDelay*2, 30*time.Second)
 			continue
 		}
+		b.recovered("poll")
 		pollDelay = time.Second
 		for _, update := range updates {
 			if update.UpdateID < b.store.Offset {
 				continue
 			}
-			if err := b.handleUpdate(ctx, update); err != nil {
+			started := time.Now()
+			err := b.handleUpdate(ctx, update)
+			slog.Debug("Update processed", "duration", time.Since(started), "success", err == nil)
+			if err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -76,17 +95,18 @@ func (b *Bot) run(ctx context.Context, client updateSource, wait func(time.Durat
 					}
 					attempts++
 					delay := retryDelay(err, updateDelay)
-					log.Printf("update %d failed (attempt %d, retry in %s): %v", update.UpdateID, attempts, delay, err)
-					if attempts == 5 {
-						log.Printf("WARNING: update %d is blocking subsequent messages", update.UpdateID)
-					}
+					b.failure("update", err, delay)
+					slog.Debug("Retrying update", "attempt", attempts, "retry", delay)
 					wait(delay)
 					updateDelay = min(updateDelay*2, 30*time.Second)
 					break
 				}
-				log.Printf("update %d rejected: %v", update.UpdateID, err)
+				b.failure("rejected", err, 0)
+			} else if attempts > 0 && failedID == update.UpdateID {
+				b.recovered("update")
 			}
 			if err := b.store.AdvanceOffset(update.UpdateID + 1); err != nil {
+				b.failure("database", err, 0)
 				return fmt.Errorf("save update offset: %w", err)
 			}
 			attempts, updateDelay = 0, time.Second

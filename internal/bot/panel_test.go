@@ -30,7 +30,7 @@ func TestAdminPanelNavigation(t *testing.T) {
 	if err := b.handle(ctx, privateMessage(2, 2, "/start"), 2); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.sent) == 0 || api.sent[len(api.sent)-1].text != b.text("start") {
+	if len(api.sent) == 0 || api.sent[len(api.sent)-1].text != b.userLang(2).Visitor.Start {
 		t.Fatal("visitor start changed")
 	}
 	if err := b.store.SetPreference(2, store.Preference{Name: "User", Blocked: true}); err != nil {
@@ -47,11 +47,11 @@ func TestAdminPanelNavigation(t *testing.T) {
 	}
 	clickPanelButton(t, b, api, "home")
 	clickPanelButton(t, b, api, "settings")
-	if !strings.Contains(api.panelText, b.text("notification_off")) {
+	if !strings.Contains(api.panelText, b.adminLang().Common.NotificationOff) {
 		t.Fatal("missing notification setting")
 	}
 	clickPanelButton(t, b, api, "toggle")
-	if !b.store.Preference(1).Notification || !strings.Contains(api.panelText, b.text("notification_on")) {
+	if !b.store.Preference(1).Notification || !strings.Contains(api.panelText, b.adminLang().Common.NotificationOn) {
 		t.Fatal("settings did not enable reply confirmations")
 	}
 }
@@ -109,7 +109,7 @@ func TestPanelCallbackAuthorizationAndConfirmation(t *testing.T) {
 func TestRevokeVerificationFromPanel(t *testing.T) {
 	b, api := testBot(t)
 	ctx := context.Background()
-	if err := b.store.InitUser(2, "User"); err != nil {
+	if err := b.store.InitUser(2, "User", "en"); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().Unix()
@@ -143,7 +143,7 @@ func TestPanelRetriesEditWithoutRepeatingActions(t *testing.T) {
 	for _, action := range []string{"ban", "unverify", "toggle"} {
 		t.Run(action, func(t *testing.T) {
 			b, api := testBot(t)
-			if err := b.store.InitUser(2, "User"); err != nil {
+			if err := b.store.InitUser(2, "User", "en"); err != nil {
 				t.Fatal(err)
 			}
 			if action == "unverify" {
@@ -190,7 +190,7 @@ func TestPanelRetriesEditWithoutRepeatingActions(t *testing.T) {
 					t.Fatal("verification panel not refreshed")
 				}
 			case "toggle":
-				if !b.store.Preference(1).Notification || !strings.Contains(api.panelText, b.text("notification_on")) {
+				if !b.store.Preference(1).Notification || !strings.Contains(api.panelText, b.adminLang().Common.NotificationOn) {
 					t.Fatal("settings panel not refreshed")
 				}
 			}
@@ -304,7 +304,7 @@ func TestPanelEmptyListsAndInvalidOrigins(t *testing.T) {
 		if err := b.handleUpdate(context.Background(), panelUpdate(1, 1, route)); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(api.panelText, "Page 1/1 · 0 users") || !strings.Contains(api.panelText, b.text("panel_empty")) {
+		if !strings.Contains(api.panelText, "Page 1/1 · 0 users") || !strings.Contains(api.panelText, b.adminLang().Admin.Empty) {
 			t.Fatalf("empty summary: %s", api.panelText)
 		}
 	}
@@ -312,7 +312,7 @@ func TestPanelEmptyListsAndInvalidOrigins(t *testing.T) {
 		if err := b.handleUpdate(context.Background(), panelUpdate(2, 1, route)); err != nil {
 			t.Fatal(err)
 		}
-		if api.panelText != b.text("panel_invalid") {
+		if api.panelText != b.adminLang().Admin.Invalid {
 			t.Fatalf("invalid route accepted: %s", route)
 		}
 	}
@@ -370,7 +370,7 @@ func TestSearchAndInfoPanel(t *testing.T) {
 	stamp := time.Unix(user.LastSeen, 0).UTC().Format("2006-01-02 15:04:05 UTC")
 	send(privateMessage(1, 2, "/start"))
 	clickPanelButton(t, b, api, "search")
-	if api.panelText != b.text("search_hint") {
+	if api.panelText != b.adminLang().Admin.SearchHint {
 		t.Fatal("missing search instructions")
 	}
 	send(privateMessage(1, 4, "2"))
@@ -379,7 +379,7 @@ func TestSearchAndInfoPanel(t *testing.T) {
 	}
 	detail := api.panelText
 	send(privateMessage(1, 5, "999"))
-	if api.panelText != b.text("user_not_found") {
+	if api.panelText != b.adminLang().Admin.UserNotFound {
 		t.Fatal("missing user")
 	}
 	send(privateMessage(1, 6, "2"))
@@ -427,7 +427,7 @@ func TestSearchValidationAndLegacyActivity(t *testing.T) {
 			t.Fatal(cmd, err)
 		}
 	}
-	if err := b.handle(t.Context(), privateMessage(1, 2, "42"), 0); err != nil || !strings.Contains(api.panelText, b.text("last_seen_unknown")) {
+	if err := b.handle(t.Context(), privateMessage(1, 2, "42"), 0); err != nil || !strings.Contains(api.panelText, b.adminLang().Admin.LastSeenUnknown) {
 		t.Fatal(api.panelText, err)
 	}
 }

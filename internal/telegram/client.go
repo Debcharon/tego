@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/Debcharon/tego/internal/i18n"
 )
 
 type Telegram struct {
@@ -20,6 +23,8 @@ func New(token string) *Telegram {
 	return &Telegram{baseURL: "https://api.telegram.org/bot" + token + "/", client: &http.Client{Timeout: 75 * time.Second}}
 }
 func (t *Telegram) call(ctx context.Context, method string, params any, out any) error {
+	start := time.Now()
+	defer func() { slog.Debug("Telegram request", "method", method, "duration", time.Since(start)) }()
 	body, err := json.Marshal(params)
 	if err != nil {
 		return err
@@ -106,22 +111,42 @@ func (t *Telegram) Forward(ctx context.Context, chatID, sourceID, messageID int6
 func (t *Telegram) Copy(ctx context.Context, chatID, sourceID, messageID int64) error {
 	return t.call(ctx, "copyMessage", map[string]any{"chat_id": chatID, "from_chat_id": sourceID, "message_id": messageID}, nil)
 }
-func (t *Telegram) SetCommands(ctx context.Context, adminID int64, language string) error {
-	user := [][2]string{{"start", "Start the bot"}, {"notification", "Toggle delivery confirmations"}, {"help", "Show help"}}
-	admin := [][2]string{{"start", "Open admin panel"}, {"info", "Reply to manage the sender"}, {"help", "Show help"}}
-	if language == "zh_cn" || language == "zh_cn_moe" {
-		user = [][2]string{{"start", "开始使用"}, {"notification", "切换送达提示"}, {"help", "查看帮助"}}
-		admin = [][2]string{{"start", "打开管理面板"}, {"info", "回复转发消息管理发送者"}, {"help", "查看帮助"}}
+
+type command struct {
+	Name        string `json:"command"`
+	Description string `json:"description"`
+}
+
+func (t *Telegram) SetCommands(ctx context.Context, adminID int64, adminLang, visitorLang string) error {
+	// Publish visitor menus first. A new admin may not have opened a chat yet.
+	visitorCommands := func(code string) []command {
+		labels := i18n.Get(code).Commands
+		return []command{{"start", labels.VisitorStart}, {"notification", labels.Notification}, {"help", labels.Help}}
 	}
-	encode := func(entries [][2]string) []map[string]string {
-		commands := make([]map[string]string, 0, len(entries))
-		for _, entry := range entries {
-			commands = append(commands, map[string]string{"command": entry[0], "description": entry[1]})
-		}
-		return commands
+	fallback := visitorLang
+	if visitorLang == "auto" {
+		fallback = "en"
 	}
-	if err := t.call(ctx, "setMyCommands", map[string]any{"commands": encode(user), "scope": map[string]any{"type": "all_private_chats"}}, nil); err != nil {
+	scope := map[string]string{"type": "all_private_chats"}
+	if err := t.call(ctx, "setMyCommands", map[string]any{"scope": scope, "commands": visitorCommands(fallback)}, nil); err != nil {
 		return err
 	}
-	return t.call(ctx, "setMyCommands", map[string]any{"commands": encode(admin), "scope": map[string]any{"type": "chat", "chat_id": adminID}}, nil)
+	// A language-specific menu takes precedence over the fallback. Remove
+	// the old override when leaving automatic mode.
+	params := map[string]any{"scope": scope, "language_code": "zh"}
+	method := "deleteMyCommands"
+	if visitorLang == "auto" {
+		method = "setMyCommands"
+		params["commands"] = visitorCommands("zh_cn")
+	}
+	if err := t.call(ctx, method, params, nil); err != nil {
+		return err
+	}
+
+	labels := i18n.Get(adminLang).Commands
+	admin := []command{{"start", labels.AdminStart}, {"info", labels.Info}, {"help", labels.Help}}
+	return t.call(ctx, "setMyCommands", map[string]any{
+		"scope":    map[string]any{"type": "chat", "chat_id": adminID},
+		"commands": admin,
+	}, nil)
 }

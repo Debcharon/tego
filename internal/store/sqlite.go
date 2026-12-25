@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 type Preference struct {
+	Locale       string `json:"locale"`
 	Notification bool   `json:"notification"`
 	Blocked      bool   `json:"blocked"`
 	Name         string `json:"name"`
@@ -66,6 +68,10 @@ func Open(dir string) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
+	if err := s.addColumnIfMissing("preferences", "locale", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		s.Close()
+		return nil, err
+	}
 	if err := s.addColumnIfMissing("messages", "created_at", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		s.Close()
 		return nil, err
@@ -109,14 +115,14 @@ func (s *Store) addColumnIfMissing(table, column, definition string) error {
 }
 
 func (s *Store) loadData() error {
-	rows, err := s.db.Query(`SELECT user_id,name,notification,blocked FROM preferences`)
+	rows, err := s.db.Query(`SELECT user_id,name,notification,blocked,locale FROM preferences`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id int64
 		var p Preference
-		if err := rows.Scan(&id, &p.Name, &p.Notification, &p.Blocked); err != nil {
+		if err := rows.Scan(&id, &p.Name, &p.Notification, &p.Blocked, &p.Locale); err != nil {
 			rows.Close()
 			return err
 		}
@@ -134,13 +140,13 @@ func (s *Store) loadData() error {
 	return nil
 }
 
-func (s *Store) InitUser(id int64, name string) error {
-	_, err := s.db.Exec(`INSERT INTO preferences(user_id,name,notification,blocked,last_seen)
-  VALUES(?,?,0,0,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen
-  WHERE name<>excluded.name OR last_seen<>excluded.last_seen`, id, name, time.Now().Unix())
+func (s *Store) InitUser(id int64, name, locale string) error {
+	_, err := s.db.Exec(`INSERT INTO preferences(user_id,name,notification,blocked,last_seen,locale)
+  VALUES(?,?,0,0,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,last_seen=excluded.last_seen,locale=excluded.locale
+  WHERE name<>excluded.name OR last_seen<>excluded.last_seen OR locale<>excluded.locale`, id, name, time.Now().Unix(), locale)
 	if err == nil {
 		p := s.preferences[id]
-		p.Name = name
+		p.Name, p.Locale = name, locale
 		s.preferences[id] = p
 	}
 	return err
@@ -148,7 +154,7 @@ func (s *Store) InitUser(id int64, name string) error {
 
 func (s *Store) Preference(id int64) Preference { return s.preferences[id] }
 func (s *Store) SetPreference(id int64, p Preference) error {
-	return s.SetPreferenceForUpdate(0, id, p)
+	return s.SetPreferenceForUpdate(0, id, p, "")
 }
 func (s *Store) Delivered(updateID int64) (bool, error) {
 	if updateID <= 0 {
@@ -192,13 +198,13 @@ func (s *Store) Link(updateID, messageID, senderID int64) error {
 	return tx.Commit()
 }
 
-func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference) error {
+func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference, action string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO preferences (user_id,name,notification,blocked) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,notification=excluded.notification,blocked=excluded.blocked`, id, p.Name, p.Notification, p.Blocked); err != nil {
+	if _, err = tx.Exec(`INSERT INTO preferences (user_id,name,notification,blocked,locale) VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,notification=excluded.notification,blocked=excluded.blocked,locale=excluded.locale`, id, p.Name, p.Notification, p.Blocked, p.Locale); err != nil {
 		return err
 	}
 	if p.Blocked {
@@ -206,12 +212,16 @@ func (s *Store) SetPreferenceForUpdate(updateID, id int64, p Preference) error {
 			return err
 		}
 	}
-	if updateID > 0 {
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO deliveries (update_id) VALUES (?)`, updateID); err != nil {
+	if action != "" {
+		value := strconv.FormatInt(id, 10)
+		if action == "notification" {
+			value = strconv.FormatBool(p.Notification)
+		}
+		if err := recordAction(tx, action, value, time.Now()); err != nil {
 			return err
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = commitUpdate(tx, updateID); err != nil {
 		return err
 	}
 	s.preferences[id] = p
