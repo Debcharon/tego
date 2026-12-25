@@ -9,7 +9,7 @@ import (
 )
 
 func TestTranslations(t *testing.T) {
-	if codes := Codes(); !slices.Equal(codes, []string{"en", "zh_cn", "zh_cn_moe"}) {
+	if codes := Codes(); !slices.Equal(codes, []string{"en", "zh_cn", "zh_cn_moe", "zh_tw", "ru", "de"}) {
 		t.Fatal(codes)
 	}
 	for _, code := range Codes() {
@@ -50,7 +50,12 @@ func checkFields(t *testing.T, path string, got, reference reflect.Value) {
 }
 
 func TestLocaleSelection(t *testing.T) {
-	for tag, want := range map[string]string{"zh": "zh_cn", "zh-Hans": "zh_cn", "ZH_TW": "zh_cn", "en-US": "en", "": "en", "fr": "en", "zho": "en"} {
+	for tag, want := range map[string]string{
+		"zh": "zh_cn", "zh-Hans": "zh_cn", "zh-CN": "zh_cn", "zh-SG": "zh_cn", "zh-Hans-HK": "zh_cn",
+		"zh-Hant": "zh_tw", "zh_hant_CN": "zh_tw", "ZH_TW": "zh_tw", "zh-HK": "zh_tw", "zh-MO": "zh_tw",
+		"ru": "ru", "RU-ru": "ru", "de": "de", "de_AT": "de", "de-CH": "de",
+		"en-US": "en", "": "en", "fr": "en", "zho": "en", "rus": "en", "deu": "en",
+	} {
 		if got := Detect(tag); got != want {
 			t.Errorf("Detect(%q) = %q, want %q", tag, got, want)
 		}

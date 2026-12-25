@@ -134,7 +134,7 @@ type Logs struct {
 	BacklogCleared     string
 }
 
-var catalog = [...]*Language{&english, &chinese, &chineseMoe}
+var catalog = [...]*Language{&english, &chinese, &chineseMoe, &traditionalChinese, &russian, &german}
 
 // Codes returns the languages in their display order in the settings panel.
 func Codes() []string {
@@ -157,8 +157,17 @@ func Get(code string) *Language {
 }
 
 func Detect(code string) string {
-	base, _, _ := strings.Cut(strings.ReplaceAll(code, "_", "-"), "-")
-	if strings.EqualFold(base, "zh") {
+	base, rest, _ := strings.Cut(strings.ToLower(strings.ReplaceAll(code, "_", "-")), "-")
+	switch base {
+	case "ru", "de":
+		return base
+	case "zh":
+		// An explicit script takes precedence over the region (e.g. zh-Hans-HK).
+		subtag, _, _ := strings.Cut(rest, "-")
+		switch subtag {
+		case "hant", "tw", "hk", "mo":
+			return "zh_tw"
+		}
 		return "zh_cn"
 	}
 	return "en"

@@ -43,6 +43,7 @@ func TestLanguagePanelAndAutoDetection(t *testing.T) {
 	}
 	click := func(route string) { t.Helper(); clickPanelButton(t, b, api, route) }
 	en, zh, moe := i18n.Get("en"), i18n.Get("zh_cn"), i18n.Get("zh_cn_moe")
+	tw := i18n.Get("zh_tw")
 	click("settings")
 	click("lang:admin")
 	click("set:admin:zh_cn_moe")
@@ -67,6 +68,9 @@ func TestLanguagePanelAndAutoDetection(t *testing.T) {
 	}
 	check(1, "en", "/help", moe.Admin.Help)
 	check(2, "zh-Hans", "/start", zh.Visitor.Start)
+	check(2, "zh-Hant", "/start", tw.Visitor.Start)
+	check(2, "ru-RU", "/help", i18n.Get("ru").Visitor.Help)
+	check(2, "de-AT", "/start", i18n.Get("de").Visitor.Start)
 	check(2, "fr", "/help", en.Visitor.Help)
 	check(3, "", "/start", en.Visitor.Start)
 	click("lang:visitor")
@@ -74,16 +78,16 @@ func TestLanguagePanelAndAutoDetection(t *testing.T) {
 	check(2, "en", "/start", moe.Visitor.Start)
 	click("lang:visitor")
 	click("set:visitor:auto")
-	check(2, "ZH_TW", "/notification", zh.Common.NotificationOn)
+	check(2, "ZH_TW", "/notification", tw.Common.NotificationOn)
 	b = restartBot(t, b, api)
-	if b.settings.AdminLang != "zh_cn_moe" || b.settings.VisitorLang != "auto" || b.store.Preference(2).Locale != "zh_cn" {
+	if b.settings.AdminLang != "zh_cn_moe" || b.settings.VisitorLang != "auto" || b.store.Preference(2).Locale != "zh_tw" {
 		t.Fatal(b.settings, b.store.Preference(2))
 	}
 	for i, action := range []string{"ban", "unban"} {
 		if err := b.handleUpdate(t.Context(), panelUpdate(int64(50+i), 1, "do:"+action+":2")); err != nil {
 			t.Fatal(err)
 		}
-		want := []string{zh.Visitor.Banned, zh.Visitor.Unbanned}[i]
+		want := []string{tw.Visitor.Banned, tw.Visitor.Unbanned}[i]
 		if api.sent[len(api.sent)-1].text != want {
 			t.Fatal(api.sent)
 		}
@@ -97,7 +101,29 @@ func TestLanguagePanelAndAutoDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(4, "zh", "/start", zh.Verification.Required)
+	check(4, "zh-HK", "/start", tw.Verification.Required)
 	check(4, "en", "/start", en.Verification.Required)
+}
+
+func TestFixedPanelLanguagesSurviveRestart(t *testing.T) {
+	for _, pair := range [][2]string{{"zh_tw", "ru"}, {"ru", "de"}, {"de", "zh_tw"}} {
+		t.Run(pair[0]+"_"+pair[1], func(t *testing.T) {
+			b, api := testBot(t)
+			if err := b.panel(t.Context(), "settings", 0); err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range []string{"lang:admin", "set:admin:" + pair[0], "lang:visitor", "set:visitor:" + pair[1]} {
+				clickPanelButton(t, b, api, route)
+			}
+			if len(api.menus) != 2 || api.menus[1] != pair {
+				t.Fatal(api.menus)
+			}
+			b = restartBot(t, b, api)
+			if b.adminLang().Code != pair[0] || b.visitorLang("en").Code != pair[1] {
+				t.Fatal(b.settings)
+			}
+		})
+	}
 }
 
 func TestSettingsAuthorizationAndReplay(t *testing.T) {
