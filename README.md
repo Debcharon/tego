@@ -58,11 +58,13 @@ Send `/start` as the admin. Changes in **Settings** take effect immediately and 
 
 | Panel | What you can do |
 | --- | --- |
-| Settings | Toggle reply confirmations and choose separate languages for the admin and visitors. Both support English, Simplified Chinese and a playful Chinese variant. |
+| Settings | Toggle reply confirmations and choose separate languages for the admin and visitors. Both support English, Simplified Chinese, a playful Simplified Chinese variant, Traditional Chinese, Russian and German. |
 | Settings → Log settings | Choose `INFO` (default), `WARN` or `ERROR` for service logs. `DEBUG` adds request timings for 30 minutes, then restores the previous level. Keep panel history for 7, 30 (default) or 90 days, or clear it after confirmation. |
 | Status | Refresh uptime and pending forwards. Browse admin actions and incidents, including retries and recoveries. Times are in UTC. |
 
-The admin defaults to English. Visitors default to **Auto**. Chinese Telegram locales receive Simplified Chinese, all others receive English. These choices apply to bot messages and command menus. The verification site has its own language settings.
+The admin defaults to English. Visitors default to **Auto**, which uses their Telegram language for bot messages. Russian and German include regional variants. Chinese uses Traditional Chinese for `zh-Hant`, `zh-TW`, `zh-HK` and `zh-MO`, and Simplified Chinese otherwise. An explicit script takes precedence over the region. Other languages fall back to English.
+
+[Telegram command menus](https://core.telegram.org/bots/api#setmycommands) accept only two-letter language codes, so **Auto** uses one Simplified Chinese menu for all Chinese locales. To use Traditional Chinese for both messages and menus, select **繁體中文** under **Admin language** or **Visitor language** for the relevant role. The verification site has its own language settings.
 
 Service logs go to stderr. Use `docker compose logs -f app` to view them. Compose rotates up to three 10 MB files. Panel history is independent of the service log level. Clearing it leaves service logs intact. Neither log includes message bodies, display names or secrets. Only moderation entries in the panel include the affected user ID.
 
@@ -80,4 +82,4 @@ Visitors send `/start` to get a verification button. After the bot confirms veri
 
 ## Editing translations
 
-Bot messages and Telegram menu descriptions are compiled into the binary. Edit `en.go`, `zh_cn.go` or `zh_cn_moe.go` in [internal/i18n](internal/i18n). For a new message, add a field to the relevant group in [language.go](internal/i18n/language.go) and fill it in for all three languages. Run `go test ./...` to check for missing text and mismatched placeholders, then rebuild the bot.
+Bot messages and Telegram menu descriptions are compiled into the binary. Edit the corresponding file in [internal/i18n](internal/i18n) (`en.go`, `zh_cn.go`, `zh_cn_moe.go`, `zh_tw.go`, `ru.go` or `de.go`). For a new message, add a field to the relevant group in [language.go](internal/i18n/language.go) and fill it in for every language. Run `go test ./...` to check for missing text and mismatched placeholders, then rebuild the bot.
